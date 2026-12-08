@@ -253,6 +253,19 @@
             gap: 8px;
         }
 
+        .card-banner-bg-sniper {
+            background: 
+                radial-gradient(circle at center, rgba(56, 189, 248, 0.28) 0%, rgba(5, 7, 10, 0.95) 85%),
+                repeating-linear-gradient(0deg, #0a121c, #0a121c 14px, #060b12 14px, #060b12 28px);
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 8px;
+        }
+
         .banner-icon {
             font-size: 56px;
             filter: drop-shadow(0 0 12px rgba(247, 208, 112, 0.4));
@@ -378,7 +391,7 @@
             
             <div class="status-strip">
                 <span class="badge badge-online">SISTEMA ONLINE</span>
-                <span class="badge">PROJETOS: 4 ATIVOS</span>
+                <span class="badge">PROJETOS: 5 ATIVOS</span>
                 <span class="badge">MOTOR: IA NATIVO</span>
             </div>
         </header>
@@ -485,6 +498,31 @@
                             <span class="tag">100% IA</span>
                         </div>
                         <a href="./Night Trader 3D/index.html" class="btn-launch" id="launch-trader">
+                            ▶ JOGAR AGORA
+                        </a>
+                    </div>
+                </article>
+
+                <article class="project-card">
+                    <div class="card-banner">
+                        <div class="card-banner-bg-sniper">
+                            <span class="banner-icon" style="color: #38bdf8;">🎯</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <span class="card-category" style="color: #38bdf8;">SIMULADOR BALÍSTICO 3D / SNIPER</span>
+                        <h3 class="card-title">ZEROED: Simulador Balístico 3D</h3>
+                        <p class="card-desc">
+                            Simulador de tiro de precisão em primeira pessoa com física balística realista. Calcule queda do projétil, vento, Spin Drift, efeito Coriolis, ajuste torretas e consulte sua tabela DOPE em tempo real.
+                        </p>
+                        <div class="tags-container">
+                            <span class="tag">Three.js</span>
+                            <span class="tag">Balística G7</span>
+                            <span class="tag">Tabela DOPE</span>
+                            <span class="tag">Luneta 3D</span>
+                            <span class="tag">100% IA</span>
+                        </div>
+                        <a href="./Zeroed Sniper 3D/index.html" class="btn-launch" id="launch-sniper">
                             ▶ JOGAR AGORA
                         </a>
                     </div>
