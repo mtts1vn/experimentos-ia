@@ -251,6 +251,31 @@
     .btn-danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
     .btn-primary:hover { filter: brightness(1.08); }
 
+    /* Mode Selector Cards & Duck Edge Indicators */
+    .mode-selector {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px;
+    }
+    .mode-card {
+      background: rgba(255,255,255,0.04); border: 2px solid rgba(255,255,255,0.12);
+      border-radius: 8px; padding: 12px 14px; cursor: pointer; text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .mode-card:hover { background: rgba(56,189,248,0.08); }
+    .mode-card.active {
+      border-color: var(--accent); background: rgba(56,189,248,0.14);
+      box-shadow: 0 0 18px rgba(56,189,248,0.18);
+    }
+    .mode-card .m-title { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: #f8fafc; margin-bottom: 3px; }
+    .mode-card .m-desc { font-size: 11.5px; color: var(--text-dim); line-height: 1.35; }
+    #duck-edge-indicators {
+      position: fixed; inset: 0; pointer-events: none; z-index: 18;
+    }
+    .flock-arrow {
+      position: absolute; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+      color: var(--accent-warm); background: rgba(10,14,18,0.72); padding: 2px 6px;
+      border-radius: 4px; border: 1px solid rgba(245,158,11,0.45); transform: translate(-50%, -50%);
+    }
+
     /* Calibration Tabs & Forms */
     .tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px; }
     .tab-btn {
@@ -319,12 +344,13 @@
   <div id="scope-overlay"><canvas id="reticle-canvas"></canvas></div>
   <div id="impact-cam-badge">CÂMERA DE IMPACTO // SLOW-MO</div>
   <div id="shot-feedback"></div>
+  <div id="duck-edge-indicators"></div>
 
   <!-- Quick Aim Adjustment Panel (No modal, no pause) -->
   <div id="quick-aim-panel">
     <div class="qa-header">
       <span>Ajuste Rápido (MIL)</span>
-      <span class="qa-badge" id="qa-cursor-badge">TECLA V</span>
+      <span class="qa-badge" id="qa-cursor-badge">V: liberar mouse</span>
     </div>
     <div class="qa-row">
       <span class="qa-lbl">ELV</span>
@@ -342,7 +368,8 @@
         <button class="qa-btn qa-arrow" data-axis="wnd" data-dir="1" title="Direita (+0.1 mil)">▶</button>
       </div>
     </div>
-    <div id="qa-cm-info" style="font-size:10px;color:var(--text-dim);text-align:center;margin-bottom:5px;">= +0.0 cm / +0.0 cm a 100 m</div>
+    <div id="qa-cm-info" style="font-size:10px;color:var(--text-dim);text-align:center;margin-bottom:2px;">= +0.0 cm / +0.0 cm a 100 m</div>
+    <div id="qa-step-info" style="font-size:9.5px;color:var(--text-dim);text-align:center;margin-bottom:5px;">Passo: 0.1 mil (Shift: 1.0)</div>
     <button class="qa-zero-btn" id="qa-zero">Zerar</button>
     <button class="qa-zero-btn" id="qa-lock-btn" style="display:none;margin-top:4px;color:var(--accent);border-color:rgba(56,189,248,0.4);">Voltar ao jogo (V)</button>
   </div>
@@ -395,6 +422,14 @@
           <span class="hud-label">ZERO ATUAL</span>
           <span class="hud-val good" id="hud-zero">100 m</span>
         </div>
+        <div class="hud-line duck-only" style="display:none;">
+          <span class="hud-label">ABATES / LIMITE</span>
+          <span class="hud-val accent" id="hud-duck-bag">0 / 15</span>
+        </div>
+        <div class="hud-line duck-only" style="display:none;">
+          <span class="hud-label">PERDIDOS / COMBO</span>
+          <span class="hud-val warm" id="hud-duck-combo">0 | x1</span>
+        </div>
       </div>
     </div>
 
@@ -422,6 +457,7 @@
           <span class="hud-val accent" id="hud-zoom">10.0x</span>
         </div>
         <span class="pill ready" id="hud-bolt">PRONTO</span>
+        <span class="pill mode duck-only" id="hud-ammo" style="display:none;">MUN: 5/5</span>
         <span class="pill mode" id="hud-trace-mode" title="Tecla G">TRACE: CURTO</span>
         <span class="pill mode" id="hud-slowmo" title="Tecla H">1.0x</span>
         <span class="pill hold" id="hud-follow" style="display:none;">FOLLOW CAM</span>
@@ -475,6 +511,17 @@
         <span>SIMULADOR BALÍSTICO G7</span>
       </div>
 
+      <div class="mode-selector" id="mode-selector">
+        <div class="mode-card active" data-mode="sniper" id="card-mode-sniper">
+          <div class="m-title">[1] Sniper (Alvos)</div>
+          <div class="m-desc">Tiro de precisão 100–1500 m, alvos de aço em cordas, frutas/bombas e campo de teste.</div>
+        </div>
+        <div class="mode-card" data-mode="ducks" id="card-mode-ducks">
+          <div class="m-title">[2] Caça aos Patos</div>
+          <div class="m-desc">Brejo ao amanhecer, bandos em V (30–400 m), água com reflexo, lead real e áudio 3D.</div>
+        </div>
+      </div>
+
       <div class="spec-strip">
         <div class="spec-item"><span class="k">CALIBRE</span><span class="v" id="spec-cal">.308 Win 175gr</span></div>
         <div class="spec-item"><span class="k">VEL. INICIAL</span><span class="v" id="spec-mv">800 m/s</span></div>
@@ -500,6 +547,7 @@
             <li><span>Câmera de Acompanhamento</span><span class="key">F</span></li>
             <li><span>Slow-Motion do Voo (1x/0.25x/0.1x)</span><span class="key">H</span></li>
             <li><span>Ciclar Ferrolho / Zerar Torretas</span><span class="key">R / 0</span></li>
+            <li><span>Selecionar Modo (Tela Inicial)</span><span class="key">1 / 2</span></li>
             <li><span>Pausa</span><span class="key">Esc</span></li>
           </ul>
         </div>
@@ -540,8 +588,23 @@
       </div>
 
       <div class="btn-row">
-        <button class="btn-primary" id="btn-start">ENTRAR NA POSIÇÃO</button>
+        <button class="btn-primary" id="btn-start">ENTRAR NA POSIÇÃO (ENTER)</button>
+        <button class="btn-secondary" id="btn-switch-mode" style="display:none;">TROCAR DE MODO</button>
         <button class="btn-secondary" id="btn-open-cal">CALIBRAÇÃO &amp; DOPE (C)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Duck Hunt Round Summary Modal -->
+  <div id="round-summary-overlay" class="overlay-backdrop hidden">
+    <div class="menu-card" style="max-width:460px;text-align:center;">
+      <div class="menu-header" style="justify-content:center;">
+        <h2>FIM DA CAÇADA</h2>
+      </div>
+      <div class="paper-stats" id="round-summary-body" style="text-align:left;line-height:1.7;"></div>
+      <div class="btn-row">
+        <button class="btn-primary" id="btn-duck-restart">NOVA RODADA</button>
+        <button class="btn-secondary" id="btn-duck-to-sniper">IR PARA SNIPER</button>
       </div>
     </div>
   </div>
@@ -770,6 +833,8 @@
     const WIND_ENABLED_DEFAULT = true;
     const PERMANENT_FOCUS_DEFAULT = false;
     const SWAY_FOCUS_BLEND_TIME = 0.15;
+    const QUICK_AIM_STEP_MIL = 0.1;
+    const DEBUG = false;
     const STORAGE_KEY_OPTIONS = 'zeroed_options_v1';
 
     // Constantes de Feedback Visual do Ponto de Impacto (POI)
@@ -813,6 +878,18 @@
       bottle: 70,
       bomb: 150,
     };
+
+    // Constantes do Modo Caça aos Patos
+    const MODE_DEFAULT = 'sniper';
+    const STORAGE_KEY_MODE = 'zeroed_game_mode_v1';
+    const DUCK_MAX_ACTIVE = 24;
+    const DUCK_SPOOK_TIME = 7.0;
+    const DUCK_FLIGHT_SPEED = 19.0;
+    const DUCK_FLOCK_SIZE = [3, 12];
+    const BAG_LIMIT = 15;
+    const DOG_ENABLED = true;
+    const AMMO_CAPACITY = 5;
+    const DUCK_WATER_LEVEL = 1.2;
 
     const G7_DRAG_TABLE = [
       [0.00, 0.1198], [0.50, 0.1197], [0.70, 0.1205], [0.80, 0.1235],
@@ -1159,6 +1236,11 @@
         this.poiLabelText = '';
         this.poiRefDist = ZERO_DISTANCE;
 
+        // Marcador de impacto real vs retículo (exibido por ~3s após o tiro)
+        this.impactMarkTimer = 0;
+        this.impactMarkXMil = 0;
+        this.impactMarkYMil = 0;
+
         this.resize();
       }
 
@@ -1248,6 +1330,7 @@
         this.poiAnimYMil += (this.poiTargetYMil - this.poiAnimYMil) * poiBlend;
         if (this.poiPulseTimer > 0) this.poiPulseTimer = Math.max(0, this.poiPulseTimer - dt);
         if (this.poiLabelTimer > 0) this.poiLabelTimer = Math.max(0, this.poiLabelTimer - dt);
+        if (this.impactMarkTimer > 0) this.impactMarkTimer = Math.max(0, this.impactMarkTimer - dt);
 
         if (this.boltTimer > 0) {
           this.boltTimer -= dt;
@@ -1409,12 +1492,54 @@
             ctx.fillText(`${outMil}m`, px - Math.sign(dxPx || 1) * 10 * this.dpr, py - 8 * this.dpr);
           }
 
-          // Texto flutuante do rastro de ajuste (~POI_LABEL_TIME s)
+          // Texto flutuante do rastro de ajuste (~POI_LABEL_TIME s) + previsão numérica
           if (this.poiLabelTimer > 0 && this.poiLabelText) {
             ctx.globalAlpha = this.transition * Math.min(1, this.poiLabelTimer / 0.4);
-            ctx.font = `700 ${Math.round(11 * this.dpr)}px Consolas, monospace`;
+            ctx.font = `700 ${Math.round(10.5 * this.dpr)}px Consolas, monospace`;
             ctx.textAlign = 'left';
             ctx.fillText(this.poiLabelText, px + 10 * this.dpr, py - 8 * this.dpr);
+          }
+          ctx.restore();
+        }
+
+        // Marcador do impacto real relativo ao retículo (~3 s após o tiro)
+        if (this.impactMarkTimer > 0) {
+          const ixPx = this.impactMarkXMil * pxPerMil;
+          const iyPx = -this.impactMarkYMil * pxPerMil;
+          const maxR = radius * 0.88;
+          const dPx = Math.hypot(ixPx, iyPx);
+          const clamped = dPx > maxR;
+          const ix = clamped ? cx + (ixPx / dPx) * maxR : cx + ixPx;
+          const iy = clamped ? cy + (iyPx / dPx) * maxR : cy + iyPx;
+
+          ctx.save();
+          ctx.globalAlpha = this.transition * Math.min(1, this.impactMarkTimer / 0.5);
+          ctx.strokeStyle = '#f59e0b';
+          ctx.fillStyle = '#f59e0b';
+          ctx.lineWidth = Math.max(1.5, 1.6 * this.dpr);
+
+          // Linha tracejada do centro até o impacto
+          ctx.setLineDash([5 * this.dpr, 4 * this.dpr]);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(ix, iy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (!clamped) {
+            ctx.beginPath();
+            ctx.arc(ix, iy, Math.max(5, 0.2 * pxPerMil), 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            const ang = Math.atan2(iyPx, ixPx);
+            ctx.save();
+            ctx.translate(ix, iy);
+            ctx.rotate(ang);
+            ctx.beginPath();
+            ctx.moveTo(6 * this.dpr, 0); ctx.lineTo(-6 * this.dpr, -5 * this.dpr); ctx.lineTo(-6 * this.dpr, 5 * this.dpr);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
           }
           ctx.restore();
         }
@@ -2366,6 +2491,15 @@
         this.silBody.castShadow = true;
         this.silHead.castShadow = true;
         this.plateGroup.add(this.silBody, this.silHead, this.silDot);
+
+        // Decal de impacto na chapa de aço
+        this.hitDecal = new THREE.Mesh(
+          new THREE.CircleGeometry(0.032, 12),
+          new THREE.MeshBasicMaterial({ color: 0x09090b, side: THREE.DoubleSide })
+        );
+        this.hitDecal.position.set(0, 0, 0.028);
+        this.hitDecal.visible = false;
+        this.plateGroup.add(this.hitDecal);
       }
 
       randomize() {
@@ -2427,6 +2561,7 @@
         this.gantry.trolley.visible = this.motionType === 'linear';
 
         this.plateMat.emissive.setHex(0x000000);
+        if (this.hitDecal) this.hitDecal.visible = false;
         this.kickAngle = 0; this.kickVel = 0;
         this.yawAngle = 0; this.yawVel = 0;
         this.plateVel.set(0, 0, 0);
@@ -2556,9 +2691,13 @@
         return null;
       }
 
-      onHit(bulletVel, bulletMass) {
+      onHit(bulletVel, bulletMass, hitPoint) {
         const momentum = bulletVel ? bulletVel.clone().multiplyScalar(bulletMass) : new THREE.Vector3(0, 0, -9);
         this.applyImpulse(momentum.multiplyScalar(1.8));
+        if (hitPoint && this.hitDecal) {
+          this.hitDecal.position.set(hitPoint.x - this.worldCenter.x, hitPoint.y - this.worldCenter.y, 0.028);
+          this.hitDecal.visible = true;
+        }
         this.hitCooldown = 0.8;
         this.respawnTimer = 2.0;
       }
@@ -3253,6 +3392,8 @@
         if (panel) panel.classList.toggle('cursor-free', free);
         const lockBtn = document.getElementById('qa-lock-btn');
         if (lockBtn) lockBtn.style.display = free ? 'block' : 'none';
+        const badge = document.getElementById('qa-cursor-badge');
+        if (badge) badge.textContent = free ? 'CURSOR LIVRE (V)' : 'V: liberar mouse';
         const hudFree = document.getElementById('hud-mouse-free');
         if (hudFree) hudFree.style.display = free ? 'inline-block' : 'none';
       }
@@ -3307,6 +3448,969 @@
     }
 
     // =========================================================================
+    // MÓDULO CAÇA AOS PATOS: Lake, Reeds, FeatherSystem, DuckAudio, DuckModel,
+    // DuckBrain, DuckFlock, DuckHUD e GameMode
+    // =========================================================================
+    class Lake {
+      constructor(parentGroup) {
+        this.time = 0;
+        this.rippleCursor = 0;
+        this.ripples = Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, -99, 0));
+
+        // Terreno de brejo (margens baixas + leito raso abaixo de DUCK_WATER_LEVEL)
+        const geo = new THREE.PlaneGeometry(680, 680, 96, 96);
+        geo.rotateX(-Math.PI / 2);
+        geo.translate(0, 0, -180);
+        const posAttr = geo.attributes.position;
+        const colors = new Float32Array(posAttr.count * 3);
+        const cMud = new THREE.Color(0x3b3328);
+        const cGrass = new THREE.Color(0x3f5232);
+        const cBank = new THREE.Color(0x524839);
+
+        for (let i = 0; i < posAttr.count; i++) {
+          const x = posAttr.getX(i), z = posAttr.getZ(i);
+          const h = Lake.getMarshHeight(x, z);
+          posAttr.setY(i, h);
+          const col = h < DUCK_WATER_LEVEL + 0.15 ? cMud.clone() : (h < 2.2 ? cBank.clone() : cGrass.clone());
+          colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geo.computeVertexNormals();
+        const marsh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+        marsh.receiveShadow = true;
+        parentGroup.add(marsh);
+
+        // Árvores simples nas margens distantes
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.9 });
+        const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f4828, roughness: 0.85 });
+        const trunkGeo = new THREE.CylinderGeometry(0.22, 0.35, 4.5, 6);
+        const crownGeo = new THREE.DodecahedronGeometry(2.4, 1);
+        for (let i = 0; i < 42; i++) {
+          const ang = (i / 42) * Math.PI * 2;
+          const r = 185 + Math.random() * 110;
+          const tx = Math.sin(ang) * r;
+          const tz = -175 + Math.cos(ang) * r;
+          const ty = Lake.getMarshHeight(tx, tz);
+          if (ty < DUCK_WATER_LEVEL + 0.5) continue;
+          const tGroup = new THREE.Group();
+          tGroup.position.set(tx, ty, tz);
+          const tr = new THREE.Mesh(trunkGeo, trunkMat); tr.position.y = 2.25; tr.castShadow = true;
+          const cr = new THREE.Mesh(crownGeo, leafMat); cr.position.y = 5.2; cr.scale.set(1.1, 1.3, 1.1); cr.castShadow = true;
+          tGroup.add(tr, cr);
+          parentGroup.add(tGroup);
+        }
+
+        // Cabana / parapeito de madeira do jogador
+        const blind = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.1, 2.8), new THREE.MeshStandardMaterial({ color: 0x423224, roughness: 0.9 }));
+        blind.position.set(0, 1.8, -0.4);
+        blind.receiveShadow = true;
+        parentGroup.add(blind);
+
+        // Água com ShaderMaterial customizado (ondulação, Fresnel, reflexo do céu, vento e anéis)
+        this.uniforms = {
+          uTime: { value: 0 },
+          uWind: { value: new THREE.Vector2(1, 0) },
+          uSkyColor: { value: new THREE.Color(0xfde68a).lerp(new THREE.Color(0x93c5fd), 0.55) },
+          uDeepColor: { value: new THREE.Color(0x162b2d) },
+          uSunDir: { value: new THREE.Vector3(0.45, 0.25, -0.85).normalize() },
+          uRipples: { value: this.ripples }
+        };
+
+        const waterGeo = new THREE.PlaneGeometry(520, 520, 80, 80);
+        waterGeo.rotateX(-Math.PI / 2);
+        waterGeo.translate(0, DUCK_WATER_LEVEL, -175);
+
+        const waterMat = new THREE.ShaderMaterial({
+          uniforms: this.uniforms,
+          transparent: true,
+          vertexShader: `
+            uniform float uTime;
+            uniform vec2 uWind;
+            varying vec3 vWorldPos;
+            void main() {
+              vec3 pos = position;
+              float w1 = sin(pos.x * 0.25 + uTime * 1.4 + uWind.x * 0.4) * 0.035;
+              float w2 = cos(pos.z * 0.31 - uTime * 1.1 + uWind.y * 0.4) * 0.03;
+              pos.y += w1 + w2;
+              vec4 wp = modelMatrix * vec4(pos, 1.0);
+              vWorldPos = wp.xyz;
+              gl_Position = projectionMatrix * viewMatrix * wp;
+            }
+          `,
+          fragmentShader: `
+            uniform float uTime;
+            uniform vec2 uWind;
+            uniform vec3 uSkyColor;
+            uniform vec3 uDeepColor;
+            uniform vec3 uSunDir;
+            uniform vec4 uRipples[12];
+            varying vec3 vWorldPos;
+            void main() {
+              vec2 p = vWorldPos.xz;
+              float nx = cos(p.x * 0.7 + uTime * 2.1 + uWind.x) * 0.08 + sin(p.y * 1.3 - uTime * 1.6) * 0.04;
+              float nz = sin(p.y * 0.8 - uTime * 1.8 + uWind.y) * 0.08 + cos(p.x * 1.1 + uTime * 1.5) * 0.04;
+
+              // Anéis de ondulação (pouso, decolagem, impacto da bala)
+              for (int i = 0; i < 12; i++) {
+                vec4 rip = uRipples[i];
+                float age = uTime - rip.z;
+                if (age > 0.0 && age < 4.0 && rip.w > 0.0) {
+                  vec2 d = p - rip.xy;
+                  float dist = length(d) + 0.001;
+                  float radius = age * 4.5;
+                  float ring = exp(-abs(dist - radius) * 1.6) * exp(-age * 0.9) * rip.w;
+                  float wave = sin((dist - radius) * 7.0) * ring;
+                  nx += (d.x / dist) * wave * 0.28;
+                  nz += (d.y / dist) * wave * 0.28;
+                }
+              }
+
+              vec3 N = normalize(vec3(nx, 1.0, nz));
+              vec3 V = normalize(cameraPosition - vWorldPos);
+              float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+              vec3 col = mix(uDeepColor, uSkyColor, clamp(fresnel * 0.85 + 0.15, 0.0, 1.0));
+              vec3 H = normalize(uSunDir + V);
+              float spec = pow(max(dot(N, H), 0.0), 96.0);
+              col += vec3(1.0, 0.88, 0.68) * spec * 0.75;
+              gl_FragColor = vec4(col, 0.88);
+            }
+          `
+        });
+        this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
+        parentGroup.add(this.waterMesh);
+      }
+
+      static getMarshHeight(x, z) {
+        const dx = x / 170.0;
+        const dz = (z + 175.0) / 165.0;
+        const bowl = dx * dx + dz * dz;
+        const shore = 1.65 * Math.pow(Math.max(0, bowl - 0.55), 1.3);
+        const playerBank = 2.1 * Math.exp(-(x * x + z * z) / 220.0);
+        const ripple = Math.sin(x * 0.06) * Math.cos(z * 0.06) * 0.22;
+        return 0.35 + shore + playerBank + ripple;
+      }
+
+      addRipple(x, z, strength = 1.0) {
+        this.ripples[this.rippleCursor].set(x, z, this.time, strength);
+        this.rippleCursor = (this.rippleCursor + 1) % 12;
+      }
+
+      update(dt, windVec) {
+        this.time += dt;
+        this.uniforms.uTime.value = this.time;
+        this.uniforms.uWind.value.set(windVec.x * 0.4, windVec.z * 0.4);
+      }
+    }
+
+    class Reeds {
+      constructor(parentGroup) {
+        this.count = 520;
+        this.items = [];
+        const geo = new THREE.CylinderGeometry(0.015, 0.035, 1.6, 5);
+        geo.translate(0, 0.8, 0);
+        const mat = new THREE.MeshStandardMaterial({ color: 0x566335, roughness: 0.85 });
+        this.mesh = new THREE.InstancedMesh(geo, mat, this.count);
+        this.mesh.castShadow = true;
+        this.mesh.frustumCulled = false;
+
+        this._quat = new THREE.Quaternion();
+        this._euler = new THREE.Euler();
+        this._scale = new THREE.Vector3();
+        this._mat = new THREE.Matrix4();
+
+        let placed = 0;
+        for (let tries = 0; tries < 2500 && placed < this.count; tries++) {
+          const x = (Math.random() - 0.5) * 380;
+          const z = -10 - Math.random() * 340;
+          const y = Lake.getMarshHeight(x, z);
+          if (y > DUCK_WATER_LEVEL - 0.45 && y < DUCK_WATER_LEVEL + 0.9) {
+            const hScale = 0.75 + Math.random() * 0.75;
+            this.items.push({ pos: new THREE.Vector3(x, y, z), scale: hScale, phase: Math.random() * 6.28 });
+            placed++;
+          }
+        }
+        this.count = placed;
+        this.mesh.count = placed;
+        parentGroup.add(this.mesh);
+        this.time = 0;
+      }
+
+      update(dt, windVec) {
+        this.time += dt;
+        const wx = windVec.x * 0.055;
+        const wz = windVec.z * 0.055;
+        const spd = Math.hypot(windVec.x, windVec.z);
+        for (let i = 0; i < this.count; i++) {
+          const it = this.items[i];
+          const sway = Math.sin(this.time * (1.8 + spd * 0.35) + it.phase) * (0.04 + spd * 0.018);
+          this._euler.set(wz + sway, 0, -(wx + sway));
+          this._quat.setFromEuler(this._euler);
+          this._scale.set(1, it.scale, 1);
+          this._mat.compose(it.pos, this._quat, this._scale);
+          this.mesh.setMatrixAt(i, this._mat);
+        }
+        this.mesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    class FeatherSystem {
+      constructor(parentGroup) {
+        this.maxFeathers = 120;
+        this.feathers = [];
+        const geo = new THREE.PlaneGeometry(0.12, 0.045);
+        const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, roughness: 0.8 });
+        this.mesh = new THREE.InstancedMesh(geo, mat, this.maxFeathers);
+        this.mesh.frustumCulled = false;
+        this.mesh.count = 0;
+        parentGroup.add(this.mesh);
+
+        for (let i = 0; i < this.maxFeathers; i++) {
+          this.feathers.push({
+            active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+            rot: new THREE.Euler(), phase: Math.random() * 6.28, life: 0, color: new THREE.Color(0xd6d3d1)
+          });
+        }
+        this._quat = new THREE.Quaternion();
+        this._scale = new THREE.Vector3();
+        this._mat = new THREE.Matrix4();
+      }
+
+      spawn(pos, colorHex, count = 14) {
+        const col = new THREE.Color(colorHex);
+        for (let i = 0; i < count; i++) {
+          const f = this.feathers.find((ft) => !ft.active) || this.feathers[0];
+          f.active = true;
+          f.pos.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.4));
+          f.vel.set((Math.random() - 0.5) * 4.5, 1.0 + Math.random() * 2.5, (Math.random() - 0.5) * 4.5);
+          f.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+          f.life = 3.2 + Math.random() * 1.4;
+          f.color.copy(col).offsetHSL(0, 0, (Math.random() - 0.5) * 0.15);
+        }
+      }
+
+      update(dt, windVec) {
+        let idx = 0;
+        for (const f of this.feathers) {
+          if (!f.active) continue;
+          f.life -= dt;
+          if (f.life <= 0 || f.pos.y < DUCK_WATER_LEVEL - 0.1) { f.active = false; continue; }
+
+          // Arrasto alto de pena + deriva pelo vento
+          f.vel.y = THREE.MathUtils.lerp(f.vel.y, -0.85, dt * 3.0);
+          f.vel.x = THREE.MathUtils.lerp(f.vel.x, windVec.x * 0.8 + Math.sin(f.life * 4 + f.phase) * 0.6, dt * 2.5);
+          f.vel.z = THREE.MathUtils.lerp(f.vel.z, windVec.z * 0.8 + Math.cos(f.life * 3.5 + f.phase) * 0.6, dt * 2.5);
+          f.pos.addScaledVector(f.vel, dt);
+          f.rot.x += dt * 3.2; f.rot.y += dt * 2.4;
+
+          this._quat.setFromEuler(f.rot);
+          this._scale.setScalar(Math.min(1, f.life * 0.8));
+          this._mat.compose(f.pos, this._quat, this._scale);
+          this.mesh.setMatrixAt(idx, this._mat);
+          this.mesh.setColorAt(idx, f.color);
+          idx++;
+        }
+        this.mesh.count = idx;
+        this.mesh.instanceMatrix.needsUpdate = true;
+        if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    class DuckAudio {
+      constructor(audioEngine) {
+        this.ae = audioEngine;
+      }
+
+      _createPositionalChain(pos, dist, speedOfSound, baseAtten = 85) {
+        const ctx = this.ae.ctx;
+        const t = ctx.currentTime + dist / speedOfSound;
+        const panner = ctx.createPanner();
+        panner.panningModel = 'HRTF'; panner.distanceModel = 'linear'; panner.rolloffFactor = 0;
+        panner.positionX.value = pos.x; panner.positionY.value = pos.y; panner.positionZ.value = pos.z;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(THREE.MathUtils.clamp(14000 * Math.exp(-dist / 420), 650, 14000), t);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(THREE.MathUtils.clamp(baseAtten / (dist + 25), 0.04, 0.8), t);
+        panner.connect(lp); lp.connect(gain);
+        gain.connect(this.ae.masterGain); gain.connect(this.ae.reverbNode);
+        return { ctx, t, panner };
+      }
+
+      playQuack(pos, dist, speedOfSound, isMale = true, panic = false) {
+        if (!this.ae.initialized) return;
+        const { ctx, t, panner } = this._createPositionalChain(pos, dist, speedOfSound, panic ? 110 : 75);
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        const f0 = isMale ? (panic ? 310 : 250) : (panic ? 440 : 370);
+        osc.frequency.setValueAtTime(f0 * 1.15, t);
+        osc.frequency.exponentialRampToValueAtTime(f0 * 0.78, t + (panic ? 0.14 : 0.22));
+
+        const formant = ctx.createBiquadFilter();
+        formant.type = 'bandpass';
+        formant.frequency.setValueAtTime(isMale ? 920 : 1280, t);
+        formant.Q.value = 3.2;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.001, t);
+        env.gain.linearRampToValueAtTime(0.45, t + 0.02);
+        env.gain.exponentialRampToValueAtTime(0.001, t + (panic ? 0.18 : 0.26));
+
+        osc.connect(formant); formant.connect(env); env.connect(panner);
+        osc.start(t); osc.stop(t + 0.28);
+      }
+
+      playWingFlap(pos, dist, speedOfSound) {
+        if (!this.ae.initialized || dist > 260) return;
+        const { ctx, t, panner } = this._createPositionalChain(pos, dist, speedOfSound, 45);
+        const src = ctx.createBufferSource(); src.buffer = this.ae.noiseBuffer;
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 420; bp.Q.value = 1.2;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.32, t + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        src.connect(bp); bp.connect(g); g.connect(panner);
+        src.start(t); src.stop(t + 0.16);
+      }
+
+      playSplash(pos, dist, speedOfSound, heavy = false) {
+        if (!this.ae.initialized) return;
+        const { ctx, t, panner } = this._createPositionalChain(pos, dist, speedOfSound, heavy ? 95 : 60);
+        const src = ctx.createBufferSource(); src.buffer = this.ae.noiseBuffer;
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1800, t); lp.frequency.exponentialRampToValueAtTime(320, t + 0.35);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+        src.connect(lp); lp.connect(g); g.connect(panner);
+        src.start(t); src.stop(t + 0.4);
+      }
+
+      playBirdThump(pos, dist, speedOfSound) {
+        if (!this.ae.initialized) return;
+        const { ctx, t, panner } = this._createPositionalChain(pos, dist, speedOfSound, 105);
+        const osc = ctx.createOscillator(); osc.type = 'sine';
+        osc.frequency.setValueAtTime(160, t); osc.frequency.exponentialRampToValueAtTime(52, t + 0.11);
+        const g = ctx.createGain(); g.gain.setValueAtTime(0.65, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+        osc.connect(g); g.connect(panner); osc.start(t); osc.stop(t + 0.15);
+      }
+    }
+
+    class DuckModel {
+      static initSharedAssets() {
+        if (this._ready) return;
+        this._ready = true;
+        const mkTex = (bg, accent) => {
+          const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 64, 64);
+          ctx.fillStyle = accent;
+          for (let i = 0; i < 45; i++) ctx.fillRect(Math.random() * 60, Math.random() * 60, 4, 2);
+          return new THREE.CanvasTexture(c);
+        };
+        this._matMaleBody = new THREE.MeshStandardMaterial({ map: mkTex('#94a3b8', '#475569'), roughness: 0.78 });
+        this._matMaleHead = new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.35, metalness: 0.35 });
+        this._matMaleChest = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.75 });
+        this._matFemale = new THREE.MeshStandardMaterial({ map: mkTex('#78553a', '#443022'), roughness: 0.82 });
+        this._matTeal = new THREE.MeshStandardMaterial({ map: mkTex('#6b705c', '#3a3d30'), roughness: 0.8 });
+        this._matSpeculum = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.3, metalness: 0.4 });
+        this._matBill = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 });
+        this._matEye = new THREE.MeshBasicMaterial({ color: 0x09090b });
+        this._matWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+
+        this._geoBody = new THREE.SphereGeometry(0.20, 12, 10);
+        this._geoNeck = new THREE.CylinderGeometry(0.055, 0.065, 0.09, 8);
+        this._geoHead = new THREE.SphereGeometry(0.085, 10, 8);
+        this._geoBill = new THREE.ConeGeometry(0.038, 0.11, 6);
+        this._geoWingArm = new THREE.BoxGeometry(0.18, 0.03, 0.14);
+        this._geoWingFore = new THREE.BoxGeometry(0.20, 0.025, 0.12);
+        this._geoPrimary = new THREE.BoxGeometry(0.16, 0.014, 0.045);
+        this._geoFoot = new THREE.BoxGeometry(0.06, 0.015, 0.08);
+      }
+
+      constructor(parentGroup, species = 'mallard_m') {
+        DuckModel.initSharedAssets();
+        this.species = species;
+        this.scale = 0.9 + Math.random() * 0.22;
+        this.root = new THREE.Group();
+        this.root.scale.setScalar(this.scale);
+        this.detailGroup = new THREE.Group();
+
+        const bodyMat = species === 'mallard_m' ? DuckModel._matMaleBody : (species === 'mallard_f' ? DuckModel._matFemale : DuckModel._matTeal);
+        const headMat = species === 'mallard_m' ? DuckModel._matMaleHead : bodyMat;
+        const chestMat = species === 'mallard_m' ? DuckModel._matMaleChest : bodyMat;
+
+        this.body = new THREE.Mesh(DuckModel._geoBody, bodyMat);
+        this.body.scale.set(0.95, 0.85, 1.55);
+        this.body.castShadow = true;
+        this.root.add(this.body);
+
+        this.chest = new THREE.Mesh(DuckModel._geoBody, chestMat);
+        this.chest.scale.set(0.75, 0.72, 0.8);
+        this.chest.position.set(0, 0.02, -0.13);
+        this.root.add(this.chest);
+
+        this.tail = new THREE.Mesh(DuckModel._geoBill, bodyMat);
+        this.tail.rotation.x = Math.PI * 0.42;
+        this.tail.position.set(0, 0.04, 0.30);
+        this.root.add(this.tail);
+
+        // Cadeia de pescoço (3 segmentos) + cabeça + bico + olhos
+        this.neckBase = new THREE.Group();
+        this.neckBase.position.set(0, 0.08, -0.22);
+        this.root.add(this.neckBase);
+
+        this.neckSegs = [];
+        let parent = this.neckBase;
+        for (let i = 0; i < 3; i++) {
+          const seg = new THREE.Group();
+          seg.position.set(0, i === 0 ? 0 : 0.07, 0);
+          const m = new THREE.Mesh(DuckModel._geoNeck, (i === 0 && species === 'mallard_m') ? DuckModel._matWhite : headMat);
+          m.position.y = 0.035;
+          seg.add(m);
+          parent.add(seg);
+          this.neckSegs.push(seg);
+          parent = seg;
+        }
+
+        this.headGroup = new THREE.Group();
+        this.headGroup.position.set(0, 0.08, -0.02);
+        parent.add(this.headGroup);
+
+        this.headMesh = new THREE.Mesh(DuckModel._geoHead, headMat);
+        this.headMesh.castShadow = true;
+        this.headGroup.add(this.headMesh);
+
+        const bill = new THREE.Mesh(DuckModel._geoBill, DuckModel._matBill);
+        bill.rotation.x = -Math.PI * 0.5;
+        bill.position.set(0, -0.01, -0.10);
+        this.headGroup.add(bill);
+
+        const eyeL = new THREE.Mesh(DuckModel._geoHead, DuckModel._matEye);
+        eyeL.scale.setScalar(0.18); eyeL.position.set(-0.065, 0.02, -0.045);
+        const eyeR = eyeL.clone(); eyeR.position.x = 0.065;
+        this.detailGroup.add(eyeL, eyeR);
+        this.headGroup.add(this.detailGroup);
+
+        // Pés palmados
+        this.legsGroup = new THREE.Group();
+        const footL = new THREE.Mesh(DuckModel._geoFoot, DuckModel._matBill); footL.position.set(-0.08, -0.17, 0.02);
+        const footR = footL.clone(); footR.position.x = 0.08;
+        this.legsGroup.add(footL, footR);
+        this.root.add(this.legsGroup);
+
+        // Asas articuladas em 3 seções (braço, antebraço, primárias em leque)
+        this.leftWing = this._buildWing(-1, bodyMat);
+        this.rightWing = this._buildWing(1, bodyMat);
+        this.root.add(this.leftWing.arm, this.rightWing.arm);
+
+        parentGroup.add(this.root);
+      }
+
+      _buildWing(side, mat) {
+        const arm = new THREE.Group();
+        arm.position.set(side * 0.14, 0.06, -0.04);
+        const armMesh = new THREE.Mesh(DuckModel._geoWingArm, mat);
+        armMesh.position.x = side * 0.09;
+        arm.add(armMesh);
+
+        const fore = new THREE.Group();
+        fore.position.set(side * 0.18, 0, 0);
+        const foreMesh = new THREE.Mesh(DuckModel._geoWingFore, mat);
+        foreMesh.position.x = side * 0.10;
+        const spec = new THREE.Mesh(DuckModel._geoWingFore, DuckModel._matSpeculum);
+        spec.scale.set(0.45, 1.1, 0.5); spec.position.set(side * 0.07, 0.005, 0.03);
+        fore.add(foreMesh, spec);
+        arm.add(fore);
+
+        const primaries = new THREE.Group();
+        primaries.position.set(side * 0.19, 0, 0);
+        for (let i = 0; i < 4; i++) {
+          const p = new THREE.Mesh(DuckModel._geoPrimary, mat);
+          p.position.set(side * 0.08, 0, i * 0.032 - 0.02);
+          p.rotation.y = -side * (i * 0.14);
+          primaries.add(p);
+        }
+        fore.add(primaries);
+        return { arm, fore, primaries };
+      }
+
+      animate(state, flapPhase, distToCam) {
+        this.detailGroup.visible = distToCam < 160;
+        const s = Math.sin(flapPhase);
+        const c = Math.cos(flapPhase);
+
+        if (state === 'SWIMMING' || state === 'FORAGING' || state === 'ALERT' || state === 'FLOATING') {
+          this.leftWing.arm.rotation.set(0, 0, -1.25);
+          this.rightWing.arm.rotation.set(0, 0, 1.25);
+          this.leftWing.fore.rotation.set(0, 0, 1.0);
+          this.rightWing.fore.rotation.set(0, 0, -1.0);
+          this.legsGroup.rotation.x = 0;
+
+          if (state === 'FORAGING') {
+            this.neckBase.rotation.x = -0.95 + s * 0.25;
+          } else if (state === 'ALERT') {
+            this.neckBase.rotation.x = 0.25;
+            this.headGroup.rotation.y = Math.sin(flapPhase * 0.4) * 0.55;
+          } else {
+            this.neckBase.rotation.x = 0.05 + s * 0.06;
+            this.headGroup.rotation.y = 0;
+          }
+          this.root.rotation.z = state === 'FLOATING' ? 0.65 : s * 0.04;
+        } else if (state === 'GLIDING') {
+          this.leftWing.arm.rotation.set(0, 0, 0.08);
+          this.rightWing.arm.rotation.set(0, 0, -0.08);
+          this.leftWing.fore.rotation.set(0, 0, -0.06);
+          this.rightWing.fore.rotation.set(0, 0, 0.06);
+          this.neckBase.rotation.x = -0.25;
+          this.legsGroup.rotation.x = 1.2;
+        } else if (state === 'LANDING') {
+          this.leftWing.arm.rotation.set(0.45, 0, 0.35 + s * 0.35);
+          this.rightWing.arm.rotation.set(0.45, 0, -0.35 - s * 0.35);
+          this.leftWing.fore.rotation.set(0, 0, c * 0.25);
+          this.rightWing.fore.rotation.set(0, 0, -c * 0.25);
+          this.legsGroup.rotation.x = -0.65;
+          this.neckBase.rotation.x = 0.1;
+        } else {
+          // TAKING_OFF, FLYING, FLEEING, FALLING
+          const amp = state === 'FALLING' ? 0.25 : 0.72;
+          this.leftWing.arm.rotation.set(0, 0, s * amp);
+          this.rightWing.arm.rotation.set(0, 0, -s * amp);
+          this.leftWing.fore.rotation.set(0, 0, c * amp * 0.65);
+          this.rightWing.fore.rotation.set(0, 0, -c * amp * 0.65);
+          this.neckBase.rotation.x = -0.35;
+          this.legsGroup.rotation.x = 1.3;
+        }
+      }
+
+      // Hitboxes por parte: cabeça, pescoço, corpo, asa
+      intersectSegment(p0, p1) {
+        const s = this.scale;
+        const parts = [
+          { name: 'head', pos: this.headMesh.getWorldPosition(this._tmpV || (this._tmpV = new THREE.Vector3())), r: 0.11 * s },
+          { name: 'neck', pos: this.neckSegs[1].getWorldPosition(this._tmpV2 || (this._tmpV2 = new THREE.Vector3())), r: 0.09 * s },
+          { name: 'body', pos: this.body.getWorldPosition(this._tmpV3 || (this._tmpV3 = new THREE.Vector3())), r: 0.24 * s },
+          { name: 'wing', pos: this.leftWing.fore.getWorldPosition(this._tmpV4 || (this._tmpV4 = new THREE.Vector3())), r: 0.20 * s },
+          { name: 'wing', pos: this.rightWing.fore.getWorldPosition(this._tmpV5 || (this._tmpV5 = new THREE.Vector3())), r: 0.20 * s },
+        ];
+
+        const seg = new THREE.Vector3().subVectors(p1, p0);
+        const segLenSq = seg.lengthSq();
+        if (segLenSq < 1e-10) return null;
+
+        for (const part of parts) {
+          const toCenter = new THREE.Vector3().subVectors(part.pos, p0);
+          const t = THREE.MathUtils.clamp(toCenter.dot(seg) / segLenSq, 0, 1);
+          const closest = p0.clone().addScaledVector(seg, t);
+          if (closest.distanceToSquared(part.pos) <= part.r * part.r) {
+            return { part: part.name, point: closest, t };
+          }
+        }
+        return null;
+      }
+    }
+
+    class DuckBrain {
+      constructor(id, parentGroup, lake, feathers, duckAudio) {
+        this.id = id;
+        this.lake = lake;
+        this.feathers = feathers;
+        this.audio = duckAudio;
+
+        const speciesList = ['mallard_m', 'mallard_f', 'teal'];
+        this.species = speciesList[id % 3];
+        this.isMale = this.species === 'mallard_m';
+        this.model = new DuckModel(parentGroup, this.species);
+
+        this.active = false;
+        this.state = 'FLYING';
+        this.pos = new THREE.Vector3();
+        this.vel = new THREE.Vector3();
+        this.targetPoint = new THREE.Vector3();
+        this.alarm = 0;
+        this.stateTimer = 0;
+        this.flapPhase = Math.random() * 6.28;
+        this.quackTimer = 1 + Math.random() * 4;
+        this.wounded = false;
+        this.flock = null;
+        this.slotIdx = 0;
+      }
+
+      spawnInFlock(flock, slotIdx, startPos, startVel, initialState = 'FLYING') {
+        this.flock = flock;
+        this.slotIdx = slotIdx;
+        this.active = true;
+        this.wounded = false;
+        this.alarm = 0;
+        this.state = initialState;
+        this.stateTimer = 4 + Math.random() * 8;
+        this.pos.copy(startPos);
+        this.vel.copy(startVel);
+        this.model.root.visible = true;
+        this.model.root.position.copy(this.pos);
+      }
+
+      onAlarm(amount, spookCooldown) {
+        if (!this.active || this.state === 'FALLING' || this.state === 'FLOATING') return;
+        this.alarm = Math.min(1.0, this.alarm + amount);
+        if (this.alarm >= 0.72 && this.state !== 'FLEEING' && this.state !== 'TAKING_OFF') {
+          if (this.pos.y <= DUCK_WATER_LEVEL + 0.5) {
+            this.state = 'TAKING_OFF';
+            this.stateTimer = 1.6;
+            this.lake.addRipple(this.pos.x, this.pos.z, 1.2);
+            this.audio.playSplash(this.pos, this.pos.length(), 343, false);
+          } else {
+            this.state = 'FLEEING';
+            this.stateTimer = spookCooldown;
+          }
+          this.audio.playQuack(this.pos, this.pos.length(), 343, this.isMale, true);
+        } else if (this.alarm >= 0.3 && (this.state === 'SWIMMING' || this.state === 'FORAGING')) {
+          this.state = 'ALERT';
+          this.stateTimer = 2.5;
+        }
+      }
+
+      onHit(part, bulletVel, speedOfSound) {
+        const dist = this.pos.length();
+        const col = this.species === 'mallard_m' ? 0x94a3b8 : 0x78553a;
+        this.feathers.spawn(this.pos, col, part === 'head' ? 20 : 14);
+        this.audio.playBirdThump(this.pos, dist, speedOfSound);
+
+        if (part === 'wing' && !this.wounded && this.pos.y > DUCK_WATER_LEVEL + 2.0) {
+          this.wounded = true;
+          this.state = 'FALLING';
+          this.vel.addScaledVector(bulletVel.clone().normalize(), 3.0);
+          return 'wounded';
+        } else {
+          this.state = 'FALLING';
+          this.vel.multiplyScalar(0.35);
+          this.vel.addScaledVector(bulletVel.clone().normalize(), 4.5);
+          return part;
+        }
+      }
+
+      update(dt, windVec, flockLeaderPos, flockLeaderVel, camPos, speedOfSound) {
+        if (!this.active) return;
+        const distToCam = this.pos.distanceTo(camPos);
+
+        // Decaimento de alarme
+        this.alarm = Math.max(0, this.alarm - dt * 0.08);
+        this.stateTimer -= dt;
+
+        // Som de grasnido e bater de asas
+        this.quackTimer -= dt;
+        if (this.quackTimer <= 0 && this.state !== 'FALLING' && this.state !== 'FLOATING') {
+          this.quackTimer = (this.state === 'FLEEING' ? 0.9 : 3.5) + Math.random() * 4.5;
+          if (Math.random() < 0.55) this.audio.playQuack(this.pos, distToCam, speedOfSound, this.isMale, this.state === 'FLEEING');
+        }
+
+        if (this.state === 'FALLING') {
+          this.vel.y -= PHYSICS.GRAVITY * dt;
+          this.vel.x *= Math.exp(-dt * 0.8);
+          this.vel.z *= Math.exp(-dt * 0.8);
+          if (this.wounded) {
+            this.vel.x += Math.cos(this.flapPhase) * 8.0 * dt;
+            this.vel.z += Math.sin(this.flapPhase) * 8.0 * dt;
+          }
+          this.pos.addScaledVector(this.vel, dt);
+          this.model.root.rotation.x += dt * 4.5;
+          this.model.root.rotation.z += dt * 6.0;
+
+          const groundY = Math.max(DUCK_WATER_LEVEL, Lake.getMarshHeight(this.pos.x, this.pos.z));
+          if (this.pos.y <= groundY) {
+            this.pos.y = groundY;
+            if (groundY <= DUCK_WATER_LEVEL + 0.05) {
+              this.state = 'FLOATING';
+              this.stateTimer = 18.0;
+              this.lake.addRipple(this.pos.x, this.pos.z, 1.5);
+              this.audio.playSplash(this.pos, distToCam, speedOfSound, true);
+            } else {
+              this.state = 'FLOATING';
+              this.stateTimer = 18.0;
+            }
+            this.vel.set(0, 0, 0);
+            this.model.root.rotation.set(0, this.model.root.rotation.y, 0);
+          }
+        } else if (this.state === 'FLOATING') {
+          this.pos.x += windVec.x * 0.15 * dt;
+          this.pos.z += windVec.z * 0.15 * dt;
+          this.pos.y = Math.max(DUCK_WATER_LEVEL, Lake.getMarshHeight(this.pos.x, this.pos.z));
+          if (this.stateTimer <= 0) this.active = false;
+        } else if (this.state === 'SWIMMING' || this.state === 'FORAGING' || this.state === 'ALERT') {
+          if (this.stateTimer <= 0) {
+            const r = Math.random();
+            if (r < 0.45) { this.state = 'FORAGING'; this.stateTimer = 3 + Math.random() * 4; }
+            else if (r < 0.85) { this.state = 'SWIMMING'; this.stateTimer = 4 + Math.random() * 5; }
+            else { this.state = 'TAKING_OFF'; this.stateTimer = 1.6; }
+          }
+          const swimDir = new THREE.Vector3(Math.sin(this.id + this.flapPhase * 0.05), 0, Math.cos(this.id + this.flapPhase * 0.05)).normalize();
+          this.vel.lerp(swimDir.multiplyScalar(this.state === 'SWIMMING' ? 1.4 : 0.4), dt * 1.5);
+          this.pos.addScaledVector(this.vel, dt);
+          this.pos.y = DUCK_WATER_LEVEL + 0.08;
+        } else if (this.state === 'TAKING_OFF') {
+          this.vel.y = THREE.MathUtils.lerp(this.vel.y, 4.5, dt * 2.5);
+          const horiz = Math.hypot(this.vel.x, this.vel.z) || 1;
+          this.vel.x = (this.vel.x / horiz) * 12.0;
+          this.vel.z = (this.vel.z / horiz) * 12.0;
+          this.pos.addScaledVector(this.vel, dt);
+          if (this.stateTimer <= 0 || this.pos.y > DUCK_WATER_LEVEL + 8.0) {
+            this.state = 'FLYING';
+            this.stateTimer = 8 + Math.random() * 8;
+          }
+        } else {
+          // FLYING, GLIDING, LANDING, FLEEING (boids em V)
+          const desired = new THREE.Vector3();
+          if (this.state === 'FLEEING') {
+            desired.copy(this.pos).sub(camPos).setY(22).normalize().multiplyScalar(DUCK_FLIGHT_SPEED * 1.25);
+            if (this.pos.distanceTo(camPos) > 420) this.active = false;
+          } else if (this.state === 'LANDING') {
+            const lakeTarget = new THREE.Vector3(this.flock.homeX, DUCK_WATER_LEVEL + 0.1, this.flock.homeZ);
+            desired.subVectors(lakeTarget, this.pos).normalize().multiplyScalar(9.5);
+            if (this.pos.y <= DUCK_WATER_LEVEL + 0.25) {
+              this.state = 'SWIMMING';
+              this.stateTimer = 6 + Math.random() * 6;
+              this.lake.addRipple(this.pos.x, this.pos.z, 1.3);
+              this.audio.playSplash(this.pos, distToCam, speedOfSound, false);
+            }
+          } else {
+            // Segue líder em formação em V
+            const side = (this.slotIdx % 2 === 0 ? 1 : -1) * Math.ceil(this.slotIdx / 2);
+            const fwd = flockLeaderVel.clone().normalize();
+            const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+            const vTarget = flockLeaderPos.clone()
+              .addScaledVector(fwd, -Math.abs(side) * 2.4)
+              .addScaledVector(right, side * 2.2);
+            desired.subVectors(vTarget, this.pos).multiplyScalar(1.8).add(flockLeaderVel);
+            desired.clampLength(14, DUCK_FLIGHT_SPEED * 1.15);
+
+            if (this.stateTimer <= 0 && this.pos.z > -320 && this.pos.z < -45 && Math.abs(this.pos.x) < 120) {
+              this.state = Math.random() < 0.45 ? 'LANDING' : 'GLIDING';
+              this.stateTimer = 4 + Math.random() * 4;
+            }
+          }
+
+          // Vento influencia deriva em voo
+          desired.x += windVec.x * 0.45;
+          desired.z += windVec.z * 0.45;
+          this.vel.lerp(desired, dt * 2.2);
+          this.pos.addScaledVector(this.vel, dt);
+        }
+
+        const flapRate = this.state === 'FLEEING' || this.state === 'TAKING_OFF' ? 18.0 : (this.state === 'FLYING' ? 13.0 : 2.5);
+        this.flapPhase += dt * flapRate;
+        this.model.root.position.copy(this.pos);
+        if (this.vel.lengthSq() > 0.2 && this.state !== 'FALLING' && this.state !== 'FLOATING') {
+          this.model.root.lookAt(this.pos.clone().add(this.vel));
+        }
+        this.model.animate(this.state, this.flapPhase, distToCam);
+        this.model.root.visible = this.active;
+      }
+    }
+
+    class DuckFlock {
+      constructor(id) {
+        this.id = id;
+        this.ducks = [];
+        this.leaderPos = new THREE.Vector3();
+        this.leaderVel = new THREE.Vector3();
+        this.orbitAngle = Math.random() * Math.PI * 2;
+        this.orbitRadius = 65 + Math.random() * 140;
+        this.altitude = 14 + Math.random() * 24;
+        this.homeX = (Math.random() - 0.5) * 140;
+        this.homeZ = -80 - Math.random() * 210;
+        this.spookCooldown = DUCK_SPOOK_TIME;
+      }
+
+      updateLeader(dt) {
+        this.orbitAngle += dt * (DUCK_FLIGHT_SPEED / Math.max(40, this.orbitRadius));
+        const nx = Math.sin(this.orbitAngle) * this.orbitRadius;
+        const nz = -165 + Math.cos(this.orbitAngle) * (this.orbitRadius * 0.65);
+        const ny = this.altitude + Math.sin(this.orbitAngle * 2.0) * 3.5;
+        const next = new THREE.Vector3(nx, ny, nz);
+        this.leaderVel.subVectors(next, this.leaderPos).divideScalar(Math.max(0.001, dt));
+        this.leaderVel.clampLength(15, 24);
+        this.leaderPos.copy(next);
+      }
+    }
+
+    class RetrieverDog {
+      constructor(parentGroup) {
+        this.group = new THREE.Group();
+        const furMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.30, 0.65), furMat);
+        body.position.y = 0.35; body.castShadow = true;
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.25), furMat);
+        head.position.set(0, 0.55, -0.35); head.castShadow = true;
+        this.group.add(body, head);
+        this.pos = new THREE.Vector3(4, Lake.getMarshHeight(4, -6), -6);
+        this.home = this.pos.clone();
+        this.targetDuck = null;
+        this.carrying = false;
+        this.group.position.copy(this.pos);
+        this.group.visible = DOG_ENABLED;
+        parentGroup.add(this.group);
+      }
+
+      update(dt, ducks) {
+        if (!DOG_ENABLED) return;
+        if (!this.targetDuck) {
+          this.targetDuck = ducks.find((d) => d.active && d.state === 'FLOATING');
+        }
+        const dest = this.targetDuck ? (this.carrying ? this.home : this.targetDuck.pos) : this.home;
+        const delta = new THREE.Vector3().subVectors(dest, this.pos);
+        delta.y = 0;
+        const dist = delta.length();
+        if (dist > 0.8) {
+          delta.normalize();
+          this.pos.addScaledVector(delta, 5.5 * dt);
+          this.pos.y = Math.max(DUCK_WATER_LEVEL - 0.15, Lake.getMarshHeight(this.pos.x, this.pos.z));
+          this.group.lookAt(this.pos.clone().add(delta));
+        } else if (this.targetDuck) {
+          if (!this.carrying) {
+            this.carrying = true;
+          } else {
+            this.targetDuck.active = false;
+            this.targetDuck.model.root.visible = false;
+            this.targetDuck = null;
+            this.carrying = false;
+          }
+        }
+        if (this.carrying && this.targetDuck) {
+          this.targetDuck.pos.copy(this.pos).add(new THREE.Vector3(0, 0.45, -0.35));
+          this.targetDuck.model.root.position.copy(this.targetDuck.pos);
+        }
+        this.group.position.copy(this.pos);
+      }
+    }
+
+    class DuckHuntMode {
+      constructor(scene, audioEngine) {
+        this.scene = scene;
+        this.ae = audioEngine;
+        this.group = new THREE.Group();
+        this.group.visible = false;
+        scene.add(this.group);
+
+        this.lake = new Lake(this.group);
+        this.reeds = new Reeds(this.group);
+        this.feathers = new FeatherSystem(this.group);
+        this.duckAudio = new DuckAudio(audioEngine);
+        this.dog = new RetrieverDog(this.group);
+
+        this.ducks = [];
+        for (let i = 0; i < DUCK_MAX_ACTIVE; i++) {
+          this.ducks.push(new DuckBrain(i, this.group, this.lake, this.feathers, this.duckAudio));
+        }
+        this.flocks = [];
+        for (let i = 0; i < 4; i++) this.flocks.push(new DuckFlock(i));
+
+        this.ammo = AMMO_CAPACITY;
+        this.bagCount = 0;
+        this.missedCount = 0;
+        this.combo = 1;
+        this.longestShot = 0;
+        this.roundTime = 0;
+        this.spookFactor = 1.0;
+        this.roundEnded = false;
+      }
+
+      enter() {
+        this.group.visible = true;
+        this.ammo = AMMO_CAPACITY;
+        this.bagCount = 0;
+        this.missedCount = 0;
+        this.combo = 1;
+        this.longestShot = 0;
+        this.roundTime = 0;
+        this.spookFactor = 1.0;
+        this.roundEnded = false;
+        this.ducks.forEach((d) => { d.active = false; d.model.root.visible = false; });
+        this.spawnFlocks();
+      }
+
+      exit() {
+        this.group.visible = false;
+        document.getElementById('duck-edge-indicators').innerHTML = '';
+        document.getElementById('round-summary-overlay').classList.add('hidden');
+      }
+
+      spawnFlocks() {
+        let cursor = 0;
+        for (const fl of this.flocks) {
+          fl.leaderPos.set((Math.random() - 0.5) * 160, fl.altitude, -90 - Math.random() * 190);
+          const count = DUCK_FLOCK_SIZE[0] + Math.floor(Math.random() * (DUCK_FLOCK_SIZE[1] - DUCK_FLOCK_SIZE[0] + 1));
+          fl.ducks = [];
+          for (let i = 0; i < count && cursor < DUCK_MAX_ACTIVE; i++) {
+            const d = this.ducks[cursor++];
+            const startState = Math.random() < 0.35 ? 'SWIMMING' : 'FLYING';
+            const pos = startState === 'SWIMMING'
+              ? new THREE.Vector3(fl.homeX + (Math.random() - 0.5) * 14, DUCK_WATER_LEVEL + 0.08, fl.homeZ + (Math.random() - 0.5) * 14)
+              : fl.leaderPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 8));
+            d.spawnInFlock(fl, i, pos, new THREE.Vector3(16, 0, 2), startState);
+            fl.ducks.push(d);
+          }
+        }
+      }
+
+      onGunshot(camPos) {
+        this.spookFactor = Math.min(2.5, this.spookFactor + 0.15);
+        for (const d of this.ducks) {
+          if (!d.active) continue;
+          const dist = d.pos.distanceTo(camPos);
+          if (dist < 280) {
+            d.onAlarm(THREE.MathUtils.clamp(1.2 - dist / 260, 0.25, 1.0), DUCK_SPOOK_TIME * this.spookFactor);
+          }
+        }
+      }
+
+      update(dt, windVec, camPos, speedOfSound) {
+        if (!this.roundEnded) this.roundTime += dt;
+        this.lake.update(dt, windVec);
+        this.reeds.update(dt, windVec);
+        this.feathers.update(dt, windVec);
+        this.dog.update(dt, this.ducks);
+
+        for (const fl of this.flocks) fl.updateLeader(dt);
+
+        let activeCount = 0;
+        for (const d of this.ducks) {
+          if (!d.active) continue;
+          activeCount++;
+          d.update(dt, windVec, d.flock.leaderPos, d.flock.leaderVel, camPos, speedOfSound);
+        }
+
+        // Mantém densidade de patos respawnando bandos fora de visão
+        if (activeCount < DUCK_MAX_ACTIVE * 0.5 && !this.roundEnded) {
+          const idle = this.ducks.filter((d) => !d.active);
+          if (idle.length >= 3) {
+            const fl = this.flocks[Math.floor(Math.random() * this.flocks.length)];
+            fl.leaderPos.set((Math.random() < 0.5 ? -1 : 1) * 210, 18 + Math.random() * 18, -140 - Math.random() * 140);
+            const n = Math.min(idle.length, 4 + Math.floor(Math.random() * 4));
+            for (let i = 0; i < n; i++) {
+              idle[i].spawnInFlock(fl, i, fl.leaderPos.clone().add(new THREE.Vector3(i * 2, 0, i * 2)), new THREE.Vector3(16, 0, 0), 'FLYING');
+            }
+          }
+        }
+      }
+
+      updateEdgeIndicators(camera) {
+        const container = document.getElementById('duck-edge-indicators');
+        if (!this.group.visible) { container.innerHTML = ''; return; }
+        let html = '';
+        const v = new THREE.Vector3();
+        for (const fl of this.flocks) {
+          v.copy(fl.leaderPos).project(camera);
+          if (v.z > 1 || Math.abs(v.x) > 0.92 || Math.abs(v.y) > 0.92) {
+            const sx = THREE.MathUtils.clamp((v.z > 1 ? -v.x : v.x) * 0.5 + 0.5, 0.06, 0.94) * 100;
+            const sy = THREE.MathUtils.clamp((v.z > 1 ? -v.y : -v.y) * 0.5 + 0.5, 0.08, 0.92) * 100;
+            html += `<div class="flock-arrow" style="left:${sx.toFixed(1)}%;top:${sy.toFixed(1)}%;">BANDO</div>`;
+          }
+        }
+        container.innerHTML = html;
+      }
+    }
+
+    // =========================================================================
     // CLASSE GAME: Integração completa
     // =========================================================================
     class Game {
@@ -3342,12 +4446,16 @@
         this.dope = new DopeTable(this.solver, this.scopeCal);
         this.wind = new Wind(this.scene);
 
+        this.sniperGroup = new THREE.Group();
+        this.scene.add(this.sniperGroup);
         this.targets = [];
         this.destructibles = [];
         this.paperTargets = [];
-        this.ropeSystem = new RopeSystem(this.scene, 28);
-        this.fragmentSystem = new FragmentSystem(this.scene);
-        this.explosionPool = new Explosion(this.scene);
+        this.ropeSystem = new RopeSystem(this.sniperGroup, 28);
+        this.fragmentSystem = new FragmentSystem(this.sniperGroup);
+        this.explosionPool = new Explosion(this.sniperGroup);
+        this.duckMode = new DuckHuntMode(this.scene, this.audio);
+        this.currentMode = localStorage.getItem(STORAGE_KEY_MODE) || MODE_DEFAULT;
         this.tracePool = new BulletTracePool(this.scene);
         this.sparks = [];
         this.latestFlightSlot = null;
@@ -3394,6 +4502,7 @@
         this.loadQuickAim();
         this.bindEvents();
         this.bindQuickAimEvents();
+        this.setGameMode(this.currentMode);
         this.syncCalibrationUI();
         this.updateDopeAndUI();
         this.updatePOI();
@@ -3435,27 +4544,59 @@
         geo.computeVertexNormals();
         const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.02 }));
         terrain.receiveShadow = true;
-        this.scene.add(terrain);
+        this.sniperGroup.add(terrain);
 
         const deck = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.4, 4.0), new THREE.MeshStandardMaterial({ color: 0x3f3328, roughness: 0.9 }));
         deck.position.set(0, this.eyePos.y - 1.4, -0.5);
         deck.receiveShadow = true;
-        this.scene.add(deck);
+        this.sniperGroup.add(deck);
       }
 
       spawnTargets() {
         const tiers = ['near', 'near', 'mid', 'mid', 'mid', 'far', 'far', 'far'];
-        tiers.forEach((tier, i) => this.targets.push(new Target(i, this.scene, this.audio, tier, this.ropeSystem)));
+        tiers.forEach((tier, i) => this.targets.push(new Target(i, this.sniperGroup, this.audio, tier, this.ropeSystem)));
 
         // Alvos destrutíveis (frutas, garrafas e bombas/barris)
         for (let i = 0; i < 6; i++) {
-          this.destructibles.push(new DestructibleTarget(i, this.scene, this.ropeSystem));
+          this.destructibles.push(new DestructibleTarget(i, this.sniperGroup, this.ropeSystem));
         }
 
         // Campo de teste: alvos de papel a 100 / 300 / 500 m à direita
-        this.paperTargets.push(new PaperTarget(100, 16, this.scene, true));
-        this.paperTargets.push(new PaperTarget(300, 26, this.scene, false));
-        this.paperTargets.push(new PaperTarget(500, 36, this.scene, false));
+        this.paperTargets.push(new PaperTarget(100, 16, this.sniperGroup, true));
+        this.paperTargets.push(new PaperTarget(300, 26, this.sniperGroup, false));
+        this.paperTargets.push(new PaperTarget(500, 36, this.sniperGroup, false));
+      }
+
+      setGameMode(mode) {
+        this.currentMode = mode === 'ducks' ? 'ducks' : 'sniper';
+        try { localStorage.setItem(STORAGE_KEY_MODE, this.currentMode); } catch {}
+
+        document.querySelectorAll('.mode-card').forEach((c) => c.classList.toggle('active', c.dataset.mode === this.currentMode));
+        const switchBtn = document.getElementById('btn-switch-mode');
+        if (switchBtn) {
+          switchBtn.style.display = 'inline-block';
+          switchBtn.textContent = this.currentMode === 'ducks' ? 'IR PARA SNIPER' : 'IR PARA PATOS';
+        }
+        document.querySelectorAll('.duck-only').forEach((el) => {
+          el.style.display = this.currentMode === 'ducks' ? '' : 'none';
+        });
+
+        if (this.currentMode === 'ducks') {
+          this.sniperGroup.visible = false;
+          this.duckMode.enter();
+          this.eyePos.set(0, 3.2, 0);
+          this.scene.background.setHex(0xd6cbb8);
+          this.scene.fog = new THREE.FogExp2(0xd6cbb8, 0.0022);
+        } else {
+          this.duckMode.exit();
+          this.sniperGroup.visible = true;
+          this.eyePos.set(0, TerrainHelper.getHeight(0, 0) + 1.45, 0);
+          this.scene.background.setHex(0x8bb4d9);
+          this.scene.fog = new THREE.FogExp2(0x9ab8d4, 0.00042);
+        }
+        this.camera.position.copy(this.eyePos);
+        this.aimYaw = 0;
+        this.aimPitch = this.currentMode === 'ducks' ? 0.04 : -0.018;
       }
 
       saveOptions() {
@@ -3536,6 +4677,25 @@
           menu.classList.add('hidden');
           calOverlay.classList.add('hidden');
           this.mouseMode.setMode(MouseMode.LOCKED, 'start');
+        });
+
+        document.querySelectorAll('.mode-card').forEach((card) => {
+          card.addEventListener('click', () => this.setGameMode(card.dataset.mode));
+        });
+        document.getElementById('btn-switch-mode').addEventListener('click', () => {
+          this.setGameMode(this.currentMode === 'ducks' ? 'sniper' : 'ducks');
+        });
+        document.getElementById('btn-duck-restart').addEventListener('click', () => {
+          document.getElementById('round-summary-overlay').classList.add('hidden');
+          this.duckMode.enter();
+          this.isPaused = false;
+          this.mouseMode.setMode(MouseMode.LOCKED, 'restart');
+        });
+        document.getElementById('btn-duck-to-sniper').addEventListener('click', () => {
+          document.getElementById('round-summary-overlay').classList.add('hidden');
+          this.setGameMode('sniper');
+          this.isPaused = false;
+          this.mouseMode.setMode(MouseMode.LOCKED, 'switch');
         });
 
         document.getElementById('btn-open-cal').addEventListener('click', () => {
@@ -3774,7 +4934,14 @@
             return;
           }
 
-          if (this.isPaused) return;
+          if (this.isPaused) {
+            if (!this.calMenuOpen) {
+              if (e.code === 'Digit1') this.setGameMode('sniper');
+              if (e.code === 'Digit2') this.setGameMode('ducks');
+              if (e.code === 'Enter') document.getElementById('btn-start').click();
+            }
+            return;
+          }
 
           if (e.code === 'KeyV') {
             if (!e.repeat) this.mouseMode.toggle();
@@ -3817,7 +4984,15 @@
             document.getElementById('breath-vignette').classList.add('active');
           }
           if (e.code === 'KeyR' && this.scope.mode !== 'binoculars') {
-            if (this.scope.startBoltCycle()) this.audio.playBoltCycle();
+            if (this.currentMode === 'ducks') {
+              this.duckMode.ammo = AMMO_CAPACITY;
+              this.scope.boltCycled = true;
+              this.scope.boltTimer = 0;
+              this.audio.playBoltCycle();
+              this.showFeedback(`RECARREGADO (${AMMO_CAPACITY}/${AMMO_CAPACITY})`, '#38bdf8');
+            } else if (this.scope.startBoltCycle()) {
+              this.audio.playBoltCycle();
+            }
           }
           if (e.code === 'Digit0' || e.code === 'Home') {
             this.scopeCal.zeroTurrets();
@@ -3885,22 +5060,23 @@
       }
 
       updatePOI(deltaLabel = null) {
-        const refDist = this.binocs.markedDistance || this.calibration.params.zeroDistanceM;
+        const refDist = this.binocs.markedDistance || this.currentRange || this.calibration.params.zeroDistanceM;
         const pred = this.solver.predictPOI(refDist, this.barrel);
 
         this.scope.poiTargetXMil = pred.xMil;
         this.scope.poiTargetYMil = pred.yMil;
         this.scope.poiRefDist = refDist;
 
+        const elvCm = this.quickElvMil * 0.1 * refDist;
+        const wndCm = this.quickWndMil * 0.1 * refDist;
+        const poiStr = `ELV ${this.quickElvMil >= 0 ? '+' : ''}${this.quickElvMil.toFixed(1)} | VENTO ${this.quickWndMil >= 0 ? '+' : ''}${this.quickWndMil.toFixed(1)} = ${elvCm >= 0 ? '+' : ''}${elvCm.toFixed(1)} / ${wndCm >= 0 ? '+' : ''}${wndCm.toFixed(1)} cm a ${refDist.toFixed(0)} m`;
+
         if (deltaLabel) {
           this.scope.poiPulseTimer = 0.25;
           this.scope.poiLabelTimer = POI_LABEL_TIME;
-          this.scope.poiLabelText = deltaLabel;
+          this.scope.poiLabelText = `${deltaLabel} | ${poiStr}`;
         }
 
-        // Conversão ao vivo no painel rápido (= X cm a Y m)
-        const elvCm = this.quickElvMil * 0.1 * refDist;
-        const wndCm = this.quickWndMil * 0.1 * refDist;
         const infoEl = document.getElementById('qa-cm-info');
         if (infoEl) {
           infoEl.textContent = `= ${elvCm >= 0 ? '+' : ''}${elvCm.toFixed(1)} / ${wndCm >= 0 ? '+' : ''}${wndCm.toFixed(1)} cm a ${refDist.toFixed(0)} m`;
@@ -3915,7 +5091,7 @@
       }
 
       stepQuickAim(axis, deltaMil) {
-        const refDist = this.binocs.markedDistance || this.calibration.params.zeroDistanceM;
+        const refDist = this.binocs.markedDistance || this.currentRange || this.calibration.params.zeroDistanceM;
         if (axis === 'elv') {
           this.quickElvMil = Math.round(THREE.MathUtils.clamp(this.quickElvMil + deltaMil, -50, 50) * 10) / 10;
         } else {
@@ -3927,6 +5103,7 @@
 
         const arrow = axis === 'elv' ? (deltaMil >= 0 ? '↑' : '↓') : (deltaMil >= 0 ? '→' : '←');
         const cmDelta = deltaMil * 0.1 * refDist;
+        if (DEBUG) console.log('[QUICK_AIM]', { axis, deltaMil, quickElvMil: this.quickElvMil, quickWndMil: this.quickWndMil });
         this.updatePOI(`${deltaMil >= 0 ? '+' : ''}${deltaMil.toFixed(1)} mil ${arrow} (${cmDelta >= 0 ? '+' : ''}${cmDelta.toFixed(1)} cm)`);
       }
 
@@ -3951,12 +5128,17 @@
           btn.addEventListener('pointerdown', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (this.mouseMode.isLocked()) {
+              this.showFeedback('Pressione [V] para liberar o mouse ou use as Setas ↑↓←→', '#f59e0b');
+              return;
+            }
             const axis = btn.dataset.axis;
             const dir = parseFloat(btn.dataset.dir);
-            this.stepQuickAim(axis, dir * 0.1);
+            const step = e.shiftKey ? 1.0 : QUICK_AIM_STEP_MIL;
+            this.stepQuickAim(axis, dir * step);
             let delay = 220;
             const tick = () => {
-              this.stepQuickAim(axis, dir * 0.1);
+              this.stepQuickAim(axis, dir * step);
               delay = Math.max(45, delay * 0.78);
               repeatTimer = setTimeout(tick, delay);
             };
@@ -4138,10 +5320,10 @@
       }
 
       handleTurretKey(code) {
-        if (code === 'ArrowUp') this.stepQuickAim('elv', 0.1);
-        if (code === 'ArrowDown') this.stepQuickAim('elv', -0.1);
-        if (code === 'ArrowRight') this.stepQuickAim('wnd', 0.1);
-        if (code === 'ArrowLeft') this.stepQuickAim('wnd', -0.1);
+        if (code === 'ArrowUp') this.stepQuickAim('elv', QUICK_AIM_STEP_MIL);
+        if (code === 'ArrowDown') this.stepQuickAim('elv', -QUICK_AIM_STEP_MIL);
+        if (code === 'ArrowRight') this.stepQuickAim('wnd', QUICK_AIM_STEP_MIL);
+        if (code === 'ArrowLeft') this.stepQuickAim('wnd', -QUICK_AIM_STEP_MIL);
       }
 
       runDebugTest100m() {
@@ -4243,6 +5425,15 @@
 
       fireShot() {
         if (!this.scope.boltCycled || this.scope.boltTimer > 0) return;
+        if (this.currentMode === 'ducks') {
+          if (this.duckMode.roundEnded) return;
+          if (this.duckMode.ammo <= 0) {
+            this.showFeedback('SEM MUNIÇÃO! PRESSIONE [R]', '#f59e0b');
+            return;
+          }
+          this.duckMode.ammo--;
+          this.duckMode.onGunshot(this.eyePos);
+        }
         this.shots++;
         this.audio.playGunshot();
 
@@ -4254,19 +5445,28 @@
         // Fonte única da verdade: getMuzzleState()
         const muzzle = this.barrel.getMuzzleState(this.eyePos, opticQuat);
         const angleMils = muzzle.direction.angleTo(muzzle.opticDirection) * 1000.0;
+        const cameraDir = new THREE.Vector3();
+        this.camera.getWorldDirection(cameraDir);
 
-        console.log('[SHOT]', {
-          angleMils: Number(angleMils.toFixed(3)),
-          zeroAngleMils: Number((this.barrel.getZeroAngleRad() * 1000).toFixed(3)),
-          elevMils: Number(this.barrel.getElevMils().toFixed(2)),
-          windMils: Number(this.barrel.getWindMils().toFixed(2)),
-          muzzlePos: muzzle.position.toArray().map((n) => Number(n.toFixed(3))),
-          barrelDir: muzzle.direction.toArray().map((n) => Number(n.toFixed(6))),
-          opticDir: muzzle.opticDirection.toArray().map((n) => Number(n.toFixed(6))),
-        });
+        if (DEBUG) {
+          console.log('[SHOT]', {
+            getElevMils: Number(this.barrel.getElevMils().toFixed(2)),
+            getWindMils: Number(this.barrel.getWindMils().toFixed(2)),
+            quickElvMil: this.quickElvMil,
+            quickWndMil: this.quickWndMil,
+            actualElvRad: this.scopeCal.actualElvRad,
+            angleMils: Number(angleMils.toFixed(3)),
+            zeroAngleMils: Number((this.barrel.getZeroAngleRad() * 1000).toFixed(3)),
+            muzzlePos: muzzle.position.toArray().map((n) => Number(n.toFixed(3))),
+            muzzleDir: muzzle.direction.toArray().map((n) => Number(n.toFixed(6))),
+            cameraDir: cameraDir.toArray().map((n) => Number(n.toFixed(6))),
+          });
+        }
 
         const initVel = muzzle.direction.clone().multiplyScalar(this.calibration.params.muzzleVelocity);
         this.latestFlightSlot = this.tracePool.acquire(muzzle.position, initVel, this.solver.speedOfSound);
+        this.latestFlightSlot.shotEyePos = this.eyePos.clone();
+        this.latestFlightSlot.shotOpticDir = muzzle.opticDirection.clone();
 
         this.scope.triggerRecoil();
         if (FLAGS.autoBolt) {
@@ -4294,7 +5494,28 @@
         el.textContent = text; el.style.color = color;
         el.classList.add('show');
         clearTimeout(this.feedbackTimeout);
-        this.feedbackTimeout = setTimeout(() => el.classList.remove('show'), 2200);
+        this.feedbackTimeout = setTimeout(() => el.classList.remove('show'), 3200);
+      }
+
+      // Calcula e exibe impacto relativo ao ponto onde o eixo óptico (retículo) cruza o plano do alvo
+      recordImpactVsReticle(p, hitPoint, prefixText, color) {
+        const dist = hitPoint.distanceTo(p.shotEyePos || this.eyePos);
+        let relX = 0, relY = 0;
+        if (p.shotEyePos && p.shotOpticDir && Math.abs(p.shotOpticDir.z) > 1e-6) {
+          const tOpt = (hitPoint.z - p.shotEyePos.z) / p.shotOpticDir.z;
+          const optX = p.shotEyePos.x + p.shotOpticDir.x * tOpt;
+          const optY = p.shotEyePos.y + p.shotOpticDir.y * tOpt;
+          relX = hitPoint.x - optX;
+          relY = hitPoint.y - optY;
+        }
+        const xCm = (relX * 100).toFixed(1);
+        const yCm = (relY * 100).toFixed(1);
+        const xMil = (relX / Math.max(1, dist)) * 1000;
+        const yMil = (relY / Math.max(1, dist)) * 1000;
+        this.scope.impactMarkTimer = 3.0;
+        this.scope.impactMarkXMil = xMil;
+        this.scope.impactMarkYMil = yMil;
+        this.showFeedback(`${prefixText} | Impacto vs retículo: ${xCm}cm / ${yCm}cm (${xMil.toFixed(2)} / ${yMil.toFixed(2)} mil)`, color);
       }
 
       stepBallistics(dtReal) {
@@ -4321,7 +5542,76 @@
 
             const prevVec = new THREE.Vector3(prevX, prevY, prevZ);
 
-            // Alvos de aço
+            if (this.currentMode === 'ducks') {
+              for (const d of this.duckMode.ducks) {
+                if (!d.active || d.state === 'FALLING' || d.state === 'FLOATING') continue;
+                const hit = d.model.intersectSegment(prevVec, p.pos);
+                if (hit) {
+                  p.pos.copy(hit.point);
+                  this.tracePool.recordSample(p, p.pos, p.vel.length(), this.solver.speedOfSound);
+                  this.tracePool.finishFlight(p, this.tracePersistMode);
+                  this.tracePool.spawnImpactMarker(hit.point);
+
+                  const dist = hit.point.distanceTo(this.eyePos);
+                  this.lastTof = p.flightTime;
+                  this.lastImpactVel = p.vel.length();
+                  this.hits++;
+                  const res = d.onHit(p.vel, this.solver.speedOfSound);
+
+                  const spMult = d.species === 'teal' ? 1.3 : (d.species === 'mallard_m' ? 1.15 : 1.0);
+                  const partMult = hit.part === 'head' ? 2.5 : (hit.part === 'neck' ? 1.5 : 1.0);
+                  const flyMult = (d.state === 'SWIMMING' || d.state === 'FORAGING') ? 1.0 : 1.6;
+                  const pts = Math.round(100 * spMult * partMult * flyMult * (1 + dist / 150) * this.duckMode.combo);
+                  this.score += pts;
+                  this.duckMode.combo = Math.min(5, this.duckMode.combo + 1);
+                  this.duckMode.bagCount++;
+                  if (dist > this.duckMode.longestShot) this.duckMode.longestShot = dist;
+
+                  this.recordImpactVsReticle(p, hit.point, `${hit.part.toUpperCase()}! ${dist.toFixed(0)} m (+${pts})`, '#4ade80');
+                  if (this.followCamEnabled && p === this.latestFlightSlot) this.followHoldTimer = 0.7;
+
+                  if (this.duckMode.bagCount >= BAG_LIMIT) {
+                    this.duckMode.roundEnded = true;
+                    const acc = this.shots > 0 ? Math.round((this.hits / this.shots) * 100) : 0;
+                    document.getElementById('round-summary-body').innerHTML =
+                      `Abatidos: <strong>${this.duckMode.bagCount} / ${BAG_LIMIT}</strong><br>` +
+                      `Precisão: <strong>${acc}%</strong> (${this.hits}/${this.shots})<br>` +
+                      `Maior distância: <strong>${this.duckMode.longestShot.toFixed(0)} m</strong><br>` +
+                      `Tempo: <strong>${this.duckMode.roundTime.toFixed(1)} s</strong><br>` +
+                      `Pontuação final: <strong>${this.score}</strong>`;
+                    this.isPaused = true;
+                    this.mouseMode.setMode(MouseMode.FREE, 'menu');
+                    document.getElementById('round-summary-overlay').classList.remove('hidden');
+                  }
+                  break;
+                }
+              }
+              if (!p.inFlight) continue;
+
+              const groundY = Math.max(DUCK_WATER_LEVEL, Lake.getMarshHeight(p.pos.x, p.pos.z));
+              if (p.pos.y <= groundY) {
+                this.tracePool.recordSample(p, p.pos, p.vel.length(), this.solver.speedOfSound);
+                this.tracePool.finishFlight(p, this.tracePersistMode);
+                this.tracePool.spawnImpactMarker(p.pos);
+                this.lastTof = p.flightTime;
+                this.lastImpactVel = p.vel.length();
+                this.duckMode.missedCount++;
+                this.duckMode.combo = 1;
+                if (groundY <= DUCK_WATER_LEVEL + 0.05) {
+                  this.duckMode.lake.addRipple(p.pos.x, p.pos.z, 1.4);
+                  this.duckMode.duckAudio.playSplash(p.pos, p.pos.distanceTo(this.eyePos), this.solver.speedOfSound, false);
+                }
+                if (this.followCamEnabled && p === this.latestFlightSlot) this.followHoldTimer = 0.65;
+                this.showFeedback(`ÁGUA // ${p.pos.distanceTo(this.eyePos).toFixed(0)} m`, '#f87171');
+                continue;
+              }
+              if (p.flightTime > 4.5) {
+                this.tracePool.finishFlight(p, this.tracePersistMode);
+              }
+              continue;
+            }
+
+            // Alvos de aço (Modo Sniper)
             for (const target of this.targets) {
               const hit = target.intersectSegment(prevVec, p.pos);
               if (hit) {
@@ -4336,10 +5626,10 @@
                 this.hits++;
                 const pts = Math.round(dist * (target.motionType === 'static' ? 1 : 1.5));
                 this.score += pts;
-                target.onHit(p.vel, this.calibration.getMassKg());
+                target.onHit(p.vel, this.calibration.getMassKg(), hit.point);
                 this.spawnSparks(hit.point);
                 this.audio.playSteelImpact(target, dist, this.solver.speedOfSound);
-                this.showFeedback(`IMPACTO! ${dist.toFixed(0)} m | TOF ${p.flightTime.toFixed(2)}s (+${pts})`, '#4ade80');
+                this.recordImpactVsReticle(p, hit.point, `IMPACTO! ${dist.toFixed(0)} m (+${pts})`, '#4ade80');
                 if (this.followCamEnabled && p === this.latestFlightSlot) this.followHoldTimer = 0.7;
                 else if (FLAGS.impactCam && dist >= 250) {
                   this.impactCamTimer = 1.35;
@@ -4382,11 +5672,11 @@
                       st.applyImpulse(push);
                     }
                   }
-                  this.showFeedback(`DETONAÇÃO! ${dist.toFixed(0)} m (+${pts})`, '#f97316');
+                  this.recordImpactVsReticle(p, hit.point, `DETONAÇÃO! ${dist.toFixed(0)} m (+${pts})`, '#f97316');
                 } else {
                   this.fragmentSystem.spawnShatter(hit.point, p.vel, this.calibration.getMassKg(), dtgt.colorHex, FRAGMENT_COUNT, false);
                   this.audio.playFruitSplash(hit.point, dist, this.solver.speedOfSound);
-                  this.showFeedback(`${dtgt.type.toUpperCase()}! ${dist.toFixed(0)} m (+${pts})`, '#4ade80');
+                  this.recordImpactVsReticle(p, hit.point, `${dtgt.type.toUpperCase()}! ${dist.toFixed(0)} m (+${pts})`, '#4ade80');
                 }
                 dtgt.destroy();
 
@@ -4421,11 +5711,7 @@
                 this.hits++;
                 pt.addHit(hit.dx, hit.dy);
                 if (this.followCamEnabled && p === this.latestFlightSlot) this.followHoldTimer = 0.7;
-                const xCm = (hit.dx * 100).toFixed(1);
-                const yCm = (hit.dy * 100).toFixed(1);
-                const xMil = ((hit.dx / pt.dist) * 1000).toFixed(2);
-                const yMil = ((hit.dy / pt.dist) * 1000).toFixed(2);
-                this.showFeedback(`PAPEL ${pt.dist}m: X=${xCm}cm (${xMil}m) | Y=${yCm}cm (${yMil}m)`, '#38bdf8');
+                this.recordImpactVsReticle(p, hit.point, `PAPEL ${pt.dist}m (Painel ELV=${this.quickElvMil.toFixed(1)})`, '#38bdf8');
                 break;
               }
             }
@@ -4478,6 +5764,30 @@
 
         let bestDist = null;
         let targetSpeed = null;
+
+        if (this.currentMode === 'ducks') {
+          for (const d of this.duckMode.ducks) {
+            if (!d.active) continue;
+            const hit = d.model.intersectSegment(p0, p1);
+            if (hit) {
+              const dist = hit.point.distanceTo(p0);
+              if (bestDist === null || dist < bestDist) {
+                bestDist = dist;
+                targetSpeed = d.vel.length();
+              }
+            }
+          }
+          if (bestDist === null) {
+            for (let d = 20; d <= 600; d += 8) {
+              const px = p0.x + dir.x * d, py = p0.y + dir.y * d, pz = p0.z + dir.z * d;
+              const gy = Math.max(DUCK_WATER_LEVEL, Lake.getMarshHeight(px, pz));
+              if (py <= gy) { bestDist = d; break; }
+            }
+          }
+          this.currentRange = (bestDist && bestDist <= 2000) ? bestDist : null;
+          this.currentTargetSpeed = targetSpeed;
+          return;
+        }
 
         for (const t of this.targets) {
           const hit = t.intersectSegment(p0, p1);
@@ -4535,6 +5845,14 @@
         document.getElementById('hud-hits').textContent = `${this.hits} / ${this.shots}`;
         document.getElementById('hud-tof').textContent = this.lastTof !== null ? `${this.lastTof.toFixed(2)} s` : '--- s';
         document.getElementById('hud-zero').textContent = `${this.calibration.params.zeroDistanceM} m`;
+
+        if (this.currentMode === 'ducks') {
+          document.getElementById('hud-duck-bag').textContent = `${this.duckMode.bagCount} / ${BAG_LIMIT}`;
+          document.getElementById('hud-duck-combo').textContent = `${this.duckMode.missedCount} | x${this.duckMode.combo}`;
+          const ammoEl = document.getElementById('hud-ammo');
+          ammoEl.textContent = this.duckMode.ammo > 0 ? `MUN: ${this.duckMode.ammo}/${AMMO_CAPACITY}` : '[R] RECARREGAR';
+          ammoEl.className = this.duckMode.ammo > 0 ? 'pill mode duck-only' : 'pill bolt duck-only';
+        }
 
         const u = this.scopeCal.unit;
         document.getElementById('hud-unit-lbl').textContent = u === 'MIL' ? '0.1 MIL' : '0.25 MOA';
@@ -4607,10 +5925,18 @@
           this.worldAccumulator += dt;
           while (this.worldAccumulator >= fixedDt) {
             this.wind.update(fixedDt);
-            for (const target of this.targets) target.update(fixedDt, this.wind.currentVec);
-            for (const dtgt of this.destructibles) dtgt.update(fixedDt, this.wind.currentVec);
+            if (this.currentMode === 'ducks') {
+              this.duckMode.update(fixedDt, this.wind.currentVec, this.eyePos, this.solver.speedOfSound);
+            } else {
+              for (const target of this.targets) target.update(fixedDt, this.wind.currentVec);
+              for (const dtgt of this.destructibles) dtgt.update(fixedDt, this.wind.currentVec);
+            }
             this.scope.update(fixedDt, this.binocs.zoom);
             this.worldAccumulator -= fixedDt;
+          }
+
+          if (this.currentMode === 'ducks') {
+            this.duckMode.updateEdgeIndicators(this.camera);
           }
 
           const ballisticsDt = dt * SLOWMO_LEVELS[this.slowMoIdx];
