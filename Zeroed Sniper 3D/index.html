@@ -109,7 +109,8 @@
       z-index: 30; pointer-events: auto;
       background: var(--bg-panel); border: 1px solid var(--border-panel);
       border-radius: 6px; padding: 10px 12px; backdrop-filter: blur(6px);
-      font-family: var(--font-mono); font-size: 11px; width: 205px;
+      font-family: var(--font-mono); font-size: 11px; width: 215px;
+      font-variant-numeric: tabular-nums;
       transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
     #quick-aim-panel.cursor-free {
@@ -328,6 +329,33 @@
       .spec-strip, .form-grid { grid-template-columns: 1fr; }
       .menu-grid { grid-template-columns: 1fr; }
     }
+    @keyframes duckBagPulse {
+      0% { transform: scale(1); color: #38bdf8; }
+      35% { transform: scale(1.28); color: #4ade80; text-shadow: 0 0 10px rgba(74,222,128,0.6); }
+      100% { transform: scale(1); color: #38bdf8; }
+    }
+    .bag-pulse {
+      display: inline-block;
+      animation: duckBagPulse 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #duck-floating-pts {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 35;
+      overflow: hidden;
+    }
+    .duck-float-pop {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 700;
+      color: #4ade80;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.85);
+      white-space: nowrap;
+      transition: transform 1.1s ease-out, opacity 1.1s ease-out;
+    }
   </style>
   <script type="importmap">
   {
@@ -423,8 +451,8 @@
           <span class="hud-val good" id="hud-zero">100 m</span>
         </div>
         <div class="hud-line duck-only" style="display:none;">
-          <span class="hud-label">ABATES / LIMITE</span>
-          <span class="hud-val accent" id="hud-duck-bag">0 / 15</span>
+          <span class="hud-label">ABATES (M/F)</span>
+          <span class="hud-val accent" id="hud-duck-bag">0 / 15 (0/0)</span>
         </div>
         <div class="hud-line duck-only" style="display:none;">
           <span class="hud-label">PERDIDOS / COMBO</span>
@@ -434,7 +462,7 @@
     </div>
 
     <div class="hud-row bottom">
-      <div class="hud-box" style="min-width: 215px;">
+      <div class="hud-box" id="hud-torretas-box" style="min-width: 215px;">
         <div class="hud-title">Torretas (<span id="hud-unit-lbl">0.1 MIL</span>)</div>
         <div class="hud-line">
           <span class="hud-label">ELEVAÇÃO</span>
@@ -488,6 +516,7 @@
       </div>
     </div>
   </div>
+  <div id="duck-floating-pts"></div>
 
   <!-- Compact HUD DOPE Panel (Tecla T) -->
   <div id="hud-dope">
@@ -594,6 +623,7 @@
       </div>
     </div>
   </div>
+  <div id="duck-floating-pts"></div>
 
   <!-- Duck Hunt Round Summary Modal -->
   <div id="round-summary-overlay" class="overlay-backdrop hidden">
@@ -608,6 +638,7 @@
       </div>
     </div>
   </div>
+  <div id="duck-floating-pts"></div>
 
   <!-- Calibration / Scope / DOPE / Test Range Menu (Tecla C) -->
   <div id="cal-overlay" class="overlay-backdrop hidden">
@@ -790,6 +821,7 @@
       </div>
     </div>
   </div>
+  <div id="duck-floating-pts"></div>
 
   <script type="module">
     import * as THREE from 'three';
@@ -836,12 +868,20 @@
     const QUICK_AIM_STEP_MIL = 0.1;
     const DEBUG = false;
     const STORAGE_KEY_OPTIONS = 'zeroed_options_v1';
+    const DUCK_TURN_RATE = 4.5;
+    const DUCK_WING_FREQ_MIN = 6.0;
+    const DUCK_WING_FREQ_MAX = 9.0;
+    const DUCK_CORPSE_TIME = 20.0;
+    const DUCK_CORPSE_MAX = 12;
+    const STORAGE_KEY_DUCK_RECORD = 'zeroed_duck_record_v1';
 
-    // Constantes de Feedback Visual do Ponto de Impacto (POI)
+    // Constantes de Feedback Visual do Ponto de Impacto (POI) e Binóculo
     const SHOW_POI_DEFAULT = true;
     const POI_ANIM_TIME = 0.15;
     const POI_LABEL_TIME = 1.5;
     const POI_COLOR = '#38bdf8';
+    const BINO_CIRCLE_RADIUS = 0.23;
+    const BINO_CIRCLE_GAP = 0.06;
 
     const FLAGS = {
       spinDrift: true,
@@ -1108,20 +1148,24 @@
         };
       }
 
-      // Prediz o POI exato (m e mils) na distância de referência usando getMuzzleState() + RK4
+      // Prediz o POI exato (m e mils) na distância de referência usando getMuzzleState() + RK4 (zero alocação)
       predictPOI(dist, barrel) {
-        const dt = 0.002;
+        const dt = 0.005;
         const mv = this.cal.params.muzzleVelocity;
-        const muzzle = barrel.getMuzzleState(new THREE.Vector3(0, 0, 0), new THREE.Quaternion());
+        if (!this._poiZeroPos) {
+          this._poiZeroPos = new THREE.Vector3(0, 0, 0);
+          this._poiZeroQuat = new THREE.Quaternion();
+          this._poiZeroWind = new THREE.Vector3(0, 0, 0);
+          this._poiSim = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), flightTime: 0 };
+        }
+        const muzzle = barrel.getMuzzleState(this._poiZeroPos, this._poiZeroQuat);
+        const sim = this._poiSim;
+        sim.pos.copy(muzzle.position);
+        sim.vel.copy(muzzle.direction).multiplyScalar(mv);
+        sim.flightTime = 0;
 
-        const sim = {
-          pos: muzzle.position.clone(),
-          vel: muzzle.direction.clone().multiplyScalar(mv),
-          flightTime: 0,
-        };
-        const zeroWind = new THREE.Vector3(0, 0, 0);
         while (sim.pos.z > -dist && sim.flightTime < 4.5) {
-          this.stepRK4(sim, dt, zeroWind);
+          this.stepRK4(sim, dt, this._poiZeroWind);
         }
         return {
           xM: sim.pos.x,
@@ -1324,10 +1368,6 @@
         this.recoilPitch *= Math.exp(-dt * 9.5);
         this.recoilYaw *= Math.exp(-dt * 9.5);
 
-        // Animação suave do POI (~POI_ANIM_TIME s)
-        const poiBlend = Math.min(1.0, dt / Math.max(0.01, POI_ANIM_TIME * 0.5));
-        this.poiAnimXMil += (this.poiTargetXMil - this.poiAnimXMil) * poiBlend;
-        this.poiAnimYMil += (this.poiTargetYMil - this.poiAnimYMil) * poiBlend;
         if (this.poiPulseTimer > 0) this.poiPulseTimer = Math.max(0, this.poiPulseTimer - dt);
         if (this.poiLabelTimer > 0) this.poiLabelTimer = Math.max(0, this.poiLabelTimer - dt);
         if (this.impactMarkTimer > 0) this.impactMarkTimer = Math.max(0, this.impactMarkTimer - dt);
@@ -1339,6 +1379,12 @@
             this.boltCycled = true;
           }
         }
+      }
+
+      stepPoiAnim(dt) {
+        const poiBlend = Math.min(1.0, dt / Math.max(0.01, POI_ANIM_TIME * 0.5));
+        this.poiAnimXMil += (this.poiTargetXMil - this.poiAnimXMil) * poiBlend;
+        this.poiAnimYMil += (this.poiTargetYMil - this.poiAnimYMil) * poiBlend;
       }
 
       getFovDeg(binocZoom) {
@@ -1396,6 +1442,8 @@
         const par = this.getParallaxShiftRad(targetDist);
         const rcx = cx + (par.x / 0.001) * pxPerMil;
         const rcy = cy + (par.y / 0.001) * pxPerMil;
+        this.lastRcx = rcx;
+        this.lastRcy = rcy;
 
         const thinWidth = Math.max(1, 1.2 * this.dpr);
         const thickWidth = Math.max(2.5, 3.8 * this.dpr);
@@ -1457,6 +1505,8 @@
           const clamped = distPx > maxR;
           const px = clamped ? cx + (dxPx / distPx) * maxR : cx + dxPx;
           const py = clamped ? cy + (dyPx / distPx) * maxR : cy + dyPx;
+          this.lastPoiPxX = px;
+          this.lastPoiPxY = py;
 
           ctx.save();
           ctx.globalAlpha = this.transition * baseAlpha;
@@ -1590,8 +1640,10 @@
         const h = this.canvas.height;
         const cx = w * 0.5;
         const cy = h * 0.5;
-        const r = Math.min(w, h) * 0.34;
-        const sep = r * 0.62;
+        const minDim = Math.min(w, h);
+        const r = minDim * BINO_CIRCLE_RADIUS;
+        const gapPx = minDim * BINO_CIRCLE_GAP;
+        const sep = r + gapPx * 0.5;
 
         ctx.clearRect(0, 0, w, h);
         if (scopeState.transition <= 0.02) return;
@@ -1599,57 +1651,77 @@
         ctx.save();
         ctx.globalAlpha = scopeState.transition;
 
-        // Máscara de dois círculos sobrepostos (binóculo clássico)
+        // Máscara de dois círculos SEPARADOS lado a lado (nonzero, sem interseção preta)
         ctx.fillStyle = '#030508';
         ctx.beginPath();
         ctx.rect(0, 0, w, h);
+        ctx.moveTo(cx - sep + r, cy);
         ctx.arc(cx - sep, cy, r, 0, Math.PI * 2, true);
+        ctx.moveTo(cx + sep + r, cy);
         ctx.arc(cx + sep, cy, r, 0, Math.PI * 2, true);
-        ctx.fill('evenodd');
+        ctx.fill('nonzero');
 
-        // Retículo em mils no centro
+        // Bordas sutis das oculares
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+        ctx.lineWidth = Math.max(1.5, 2.0 * scopeState.dpr);
+        ctx.beginPath();
+        ctx.moveTo(cx - sep + r, cy);
+        ctx.arc(cx - sep, cy, r, 0, Math.PI * 2, false);
+        ctx.moveTo(cx + sep + r, cy);
+        ctx.arc(cx + sep, cy, r, 0, Math.PI * 2, false);
+        ctx.stroke();
+
+        // Retículo próprio em mils dentro das oculares (cruz fina + escala mil, sem POI)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx - sep, cy, r - 1, 0, Math.PI * 2);
+        ctx.arc(cx + sep, cy, r - 1, 0, Math.PI * 2);
+        ctx.clip();
+
         const fovRad = THREE.MathUtils.degToRad(scopeState.getFovDeg(this.zoom));
         const pxPerMil = (h * 0.5) * Math.tan(0.001) / Math.tan(fovRad * 0.5);
 
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
-        ctx.lineWidth = 1.4 * scopeState.dpr;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = Math.max(1, 1.3 * scopeState.dpr);
 
-        // Mira central + escala mil horizontal/vertical
-        const gap = 0.5 * pxPerMil;
-        ctx.beginPath();
-        ctx.moveTo(cx - 8 * pxPerMil, cy); ctx.lineTo(cx - gap, cy);
-        ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + 8 * pxPerMil, cy);
-        ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + 8 * pxPerMil);
-        ctx.stroke();
-
-        for (let m = -8; m <= 8; m++) {
-          if (m === 0) continue;
-          const off = m * pxPerMil;
-          const tick = m % 2 === 0 ? 0.3 * pxPerMil : 0.16 * pxPerMil;
+        // Desenha escala em mils centrada em cada ocular (mesmo centro óptico)
+        for (const ocx of [cx - sep, cx + sep]) {
+          const crossGap = 0.4 * pxPerMil;
           ctx.beginPath();
-          ctx.moveTo(cx + off, cy - tick); ctx.lineTo(cx + off, cy + tick);
-          if (m > 0) {
-            ctx.moveTo(cx - tick, cy + off); ctx.lineTo(cx + tick, cy + off);
-          }
+          ctx.moveTo(ocx - 6 * pxPerMil, cy); ctx.lineTo(ocx - crossGap, cy);
+          ctx.moveTo(ocx + crossGap, cy); ctx.lineTo(ocx + 6 * pxPerMil, cy);
+          ctx.moveTo(ocx, cy - 4 * pxPerMil); ctx.lineTo(ocx, cy - crossGap);
+          ctx.moveTo(ocx, cy + crossGap); ctx.lineTo(ocx, cy + 6 * pxPerMil);
           ctx.stroke();
-        }
 
-        // Leitura LRF integrada no visor do binóculo
+          for (let m = -6; m <= 6; m++) {
+            if (m === 0) continue;
+            const off = m * pxPerMil;
+            const tick = m % 2 === 0 ? 0.26 * pxPerMil : 0.14 * pxPerMil;
+            ctx.beginPath();
+            ctx.moveTo(ocx + off, cy - tick); ctx.lineTo(ocx + off, cy + tick);
+            if (m >= -4) {
+              ctx.moveTo(ocx - tick, cy + off); ctx.lineTo(ocx + tick, cy + off);
+            }
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // Leitura LRF + vento + velocidade estimada no centro-baixo
+        const textY1 = cy + r + 26 * scopeState.dpr;
+        const textY2 = textY1 + 18 * scopeState.dpr;
+        ctx.textAlign = 'center';
+
         ctx.font = `700 ${Math.round(14 * scopeState.dpr)}px Consolas, monospace`;
         ctx.fillStyle = '#38bdf8';
-        ctx.textAlign = 'center';
         const lrfTxt = (lrfDist && lrfDist <= 2000) ? `LRF: ${lrfDist.toFixed(0)} m` : 'LRF: --- m';
-        ctx.fillText(lrfTxt, cx, cy + r * 0.72);
+        ctx.fillText(lrfTxt, cx, textY1);
 
-        ctx.font = `600 ${Math.round(11 * scopeState.dpr)}px Consolas, monospace`;
+        ctx.font = `600 ${Math.round(11.5 * scopeState.dpr)}px Consolas, monospace`;
         ctx.fillStyle = '#f59e0b';
-        const extra = targetSpeed !== null ? ` | ALVO: ${targetSpeed.toFixed(1)} m/s` : '';
-        ctx.fillText(`VENTO: ${windSpeed.toFixed(1)} m/s (${windAngleDeg.toFixed(0)}°)${extra}`, cx, cy + r * 0.83);
-
-        if (scopeState.poiLabelTimer > 0 && scopeState.poiLabelText) {
-          ctx.fillStyle = POI_COLOR;
-          ctx.fillText(scopeState.poiLabelText, cx, cy - r * 0.72);
-        }
+        const extra = (targetSpeed !== null && targetSpeed > 0.05) ? ` | ALVO: ${targetSpeed.toFixed(1)} m/s` : '';
+        ctx.fillText(`VENTO: ${windSpeed.toFixed(1)} m/s (${windAngleDeg.toFixed(0)}°)${extra}`, cx, textY2);
 
         ctx.restore();
       }
@@ -2665,37 +2737,69 @@
 
         this.plateGroup.position.copy(this.worldCenter);
         this.plateGroup.rotation.set(this.kickAngle, this.yawAngle, 0);
+        this.plateGroup.updateMatrixWorld(true);
         this.audioEngine.updatePannerPosition(this.panner, this.worldCenter);
       }
 
       intersectSegment(p0, p1) {
-        const tz = this.worldCenter.z;
-        const dz = p1.z - p0.z;
-        if (Math.abs(dz) < 1e-8) return null;
-        const t = (tz - p0.z) / dz;
-        if (t < 0 || t > 1) return null;
-        const hx = p0.x + (p1.x - p0.x) * t;
-        const hy = p0.y + (p1.y - p0.y) * t;
-        const dx = hx - this.worldCenter.x;
-        const dy = hy - this.worldCenter.y;
-
-        if (this.shapeType === 'gong') {
-          if (dx * dx + dy * dy <= this.radius * this.radius) return { point: new THREE.Vector3(hx, hy, tz), t };
-        } else {
-          if (Math.abs(dx) <= this.width * 0.5 && Math.abs(dy) <= this.height * 0.5) return { point: new THREE.Vector3(hx, hy, tz), t };
-          const headY = this.silHead.position.y;
-          const headW = 0.42 * this.silHead.scale.x;
-          const headH = 0.38 * this.silHead.scale.y;
-          if (Math.abs(dx) <= headW * 0.5 && Math.abs(dy - headY) <= headH * 0.5) return { point: new THREE.Vector3(hx, hy, tz), t };
+        if (!this._invMat) {
+          this._invMat = new THREE.Matrix4();
+          this._lp0 = new THREE.Vector3();
+          this._lp1 = new THREE.Vector3();
+          this._lhit = new THREE.Vector3();
+          this._tmpDecal = new THREE.Vector3();
         }
-        return null;
+        this.plateGroup.updateMatrixWorld(true);
+        this._invMat.copy(this.plateGroup.matrixWorld).invert();
+        this._lp0.copy(p0).applyMatrix4(this._invMat);
+        this._lp1.copy(p1).applyMatrix4(this._invMat);
+
+        const dz = this._lp1.z - this._lp0.z;
+        const halfThick = 0.055;
+        let tMin = 0.0, tMax = 1.0;
+        if (Math.abs(dz) < 1e-8) {
+          if (Math.abs(this._lp0.z) > halfThick) return null;
+        } else {
+          let t1 = (-halfThick - this._lp0.z) / dz;
+          let t2 = (halfThick - this._lp0.z) / dz;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tMin = Math.max(tMin, t1);
+          tMax = Math.min(tMax, t2);
+          if (tMin > tMax) return null;
+        }
+
+        // Centro do intervalo no plano z = 0 local
+        let t = (0 - this._lp0.z) / (Math.abs(dz) >= 1e-8 ? dz : 1);
+        if (Math.abs(dz) < 1e-8) t = 0.5 * (tMin + tMax);
+        else t = THREE.MathUtils.clamp(t, tMin, tMax);
+
+        const lx = this._lp0.x + (this._lp1.x - this._lp0.x) * t;
+        const ly = this._lp0.y + (this._lp1.y - this._lp0.y) * t;
+        let hit = false;
+        if (this.shapeType === 'gong') {
+          if (lx * lx + ly * ly <= this.radius * this.radius) hit = true;
+        } else {
+          if (Math.abs(lx) <= this.width * 0.5 && Math.abs(ly) <= this.height * 0.5) hit = true;
+          else {
+            const headY = this.silHead.position.y;
+            const headW = 0.42 * this.silHead.scale.x;
+            const headH = 0.38 * this.silHead.scale.y;
+            if (Math.abs(lx) <= headW * 0.5 && Math.abs(ly - headY) <= headH * 0.5) hit = true;
+          }
+        }
+        if (!hit) return null;
+        this._lhit.set(lx, ly, 0).applyMatrix4(this.plateGroup.matrixWorld);
+        return { point: this._lhit.clone(), t };
       }
 
       onHit(bulletVel, bulletMass, hitPoint) {
         const momentum = bulletVel ? bulletVel.clone().multiplyScalar(bulletMass) : new THREE.Vector3(0, 0, -9);
         this.applyImpulse(momentum.multiplyScalar(1.8));
         if (hitPoint && this.hitDecal) {
-          this.hitDecal.position.set(hitPoint.x - this.worldCenter.x, hitPoint.y - this.worldCenter.y, 0.028);
+          this._tmpDecal = this._tmpDecal || new THREE.Vector3();
+          this.plateGroup.updateMatrixWorld(true);
+          this.plateGroup.worldToLocal(this._tmpDecal.copy(hitPoint));
+          this.hitDecal.position.set(this._tmpDecal.x, this._tmpDecal.y, 0.028);
           this.hitDecal.visible = true;
         }
         this.hitCooldown = 0.8;
@@ -2850,22 +2954,25 @@
           this.ropeSystem.stepRope(this.rope, dt, new THREE.Vector3(this.basePos.x, this.basePos.y + 2.6, this.basePos.z), this.worldCenter, windVec);
         }
         this.group.position.copy(this.worldCenter);
+        this.group.updateMatrixWorld(true);
       }
 
       intersectSegment(p0, p1) {
         if (!this.alive) return null;
-        const tz = this.worldCenter.z;
-        const dz = p1.z - p0.z;
-        if (Math.abs(dz) < 1e-8) return null;
-        const t = (tz - p0.z) / dz;
-        if (t < 0 || t > 1) return null;
-        const hx = p0.x + (p1.x - p0.x) * t;
-        const hy = p0.y + (p1.y - p0.y) * t;
-        const dx = hx - this.worldCenter.x;
-        const dy = hy - this.worldCenter.y;
+        if (!this._seg) {
+          this._seg = new THREE.Vector3();
+          this._toCenter = new THREE.Vector3();
+          this._closest = new THREE.Vector3();
+        }
+        this._seg.subVectors(p1, p0);
+        const segLenSq = this._seg.lengthSq();
+        if (segLenSq < 1e-10) return null;
+        this._toCenter.subVectors(this.worldCenter, p0);
+        const t = THREE.MathUtils.clamp(this._toCenter.dot(this._seg) / segLenSq, 0, 1);
+        this._closest.copy(p0).addScaledVector(this._seg, t);
         const hitR = this.type === 'bomb' ? this.radius * 1.35 : this.radius * 1.15;
-        if (dx * dx + dy * dy <= hitR * hitR) {
-          return { point: new THREE.Vector3(hx, hy, tz), t };
+        if (this._closest.distanceToSquared(this.worldCenter) <= hitR * hitR) {
+          return { point: this._closest.clone(), t };
         }
         return null;
       }
@@ -3123,7 +3230,8 @@
           const mat = new THREE.LineBasicMaterial({
             vertexColors: true,
             transparent: true,
-            blending: THREE.AdditiveBlending,
+            opacity: 0.95,
+            blending: THREE.NormalBlending,
             depthTest: true,
             depthWrite: false
           });
@@ -3190,15 +3298,34 @@
         slot.substepCount = 0;
         slot.sampleCount = 0;
         slot.persistTimer = 0;
+        slot.geo.setDrawRange(0, 0);
         slot.bulletMesh.visible = true;
+        slot.bulletMesh.scale.setScalar(1);
         slot.bulletMesh.position.copy(startPos);
         slot.line.visible = true;
         this.recordSample(slot, startPos, vel.length(), speedOfSound);
         return slot;
       }
 
+      resetAll() {
+        for (const slot of this.slots) {
+          slot.active = false;
+          slot.inFlight = false;
+          slot.sampleCount = 0;
+          slot.persistTimer = 0;
+          slot.bulletMesh.visible = false;
+          slot.line.visible = false;
+          slot.geo.setDrawRange(0, 0);
+        }
+        for (const m of this.markers) {
+          m.timer = 0;
+          m.group.visible = false;
+        }
+      }
+
       recordSample(slot, pos, speed, speedOfSound) {
         if (slot.sampleCount >= TRACE_MAX_POINTS) return;
+        if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) return;
         const idx = slot.sampleCount * 3;
         slot.positions[idx] = pos.x;
         slot.positions[idx + 1] = pos.y;
@@ -3206,7 +3333,8 @@
 
         let r = 0.85, g = 0.92, b = 1.0;
         if (FLAGS.traceVelocityColors) {
-          const mach = speed / speedOfSound;
+          const safeSpeed = Number.isFinite(speed) ? speed : 0;
+          const mach = safeSpeed / Math.max(1, speedOfSound || 343);
           if (mach >= 1.2) { r = 0.30; g = 0.85; b = 1.0; }       // Supersônico
           else if (mach >= 0.85) { r = 1.0; g = 0.68; b = 0.14; } // Transônico
           else { r = 1.0; g = 0.28; b = 0.20; }                   // Subsônico
@@ -3273,7 +3401,12 @@
               slot.positions[k + 1] - slot.startPos.y,
               slot.positions[k + 2] - slot.startPos.z
             );
-            const nearFade = Math.min(1.0, dMuzzle / 2.5);
+            const dCam = Math.hypot(
+              slot.positions[k] - camera.position.x,
+              slot.positions[k + 1] - camera.position.y,
+              slot.positions[k + 2] - camera.position.z
+            );
+            const nearFade = Math.min(1.0, dMuzzle / 2.5, Math.max(0.0, (dCam - 1.5) / 2.5));
             const fade = (persistMode ? (0.35 + 0.65 * tailFrac) : Math.pow(tailFrac, 1.6)) * globalFade * nearFade;
             slot.colors[k] = slot.baseColors[k] * fade;
             slot.colors[k + 1] = slot.baseColors[k + 1] * fade;
@@ -3800,32 +3933,49 @@
       static initSharedAssets() {
         if (this._ready) return;
         this._ready = true;
-        const mkTex = (bg, accent) => {
+        const mkTex = (bg, accent, streak) => {
+          const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = bg; ctx.fillRect(0, 0, 128, 128);
+          for (let i = 0; i < 160; i++) {
+            ctx.fillStyle = i % 3 === 0 ? streak : accent;
+            const x = Math.random() * 120, y = Math.random() * 124;
+            ctx.fillRect(x, y, 6, 2);
+          }
+          const tex = new THREE.CanvasTexture(c);
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          return tex;
+        };
+        const mkBump = () => {
           const c = document.createElement('canvas'); c.width = 64; c.height = 64;
           const ctx = c.getContext('2d');
-          ctx.fillStyle = bg; ctx.fillRect(0, 0, 64, 64);
-          ctx.fillStyle = accent;
-          for (let i = 0; i < 45; i++) ctx.fillRect(Math.random() * 60, Math.random() * 60, 4, 2);
+          ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, 64, 64);
+          for (let y = 0; y < 64; y += 3) {
+            ctx.fillStyle = y % 6 === 0 ? '#9c9c9c' : '#686868';
+            ctx.fillRect(0, y, 64, 1);
+          }
           return new THREE.CanvasTexture(c);
         };
-        this._matMaleBody = new THREE.MeshStandardMaterial({ map: mkTex('#94a3b8', '#475569'), roughness: 0.78 });
-        this._matMaleHead = new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.35, metalness: 0.35 });
-        this._matMaleChest = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.75 });
-        this._matFemale = new THREE.MeshStandardMaterial({ map: mkTex('#78553a', '#443022'), roughness: 0.82 });
-        this._matTeal = new THREE.MeshStandardMaterial({ map: mkTex('#6b705c', '#3a3d30'), roughness: 0.8 });
-        this._matSpeculum = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.3, metalness: 0.4 });
-        this._matBill = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 });
-        this._matEye = new THREE.MeshBasicMaterial({ color: 0x09090b });
-        this._matWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+        const featherBump = mkBump();
+        this._matMaleBody = new THREE.MeshStandardMaterial({ map: mkTex('#94a3b8', '#64748b', '#cbd5e1'), bumpMap: featherBump, bumpScale: 0.015, roughness: 0.72 });
+        this._matMaleHead = new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.24, metalness: 0.45 });
+        this._matMaleChest = new THREE.MeshStandardMaterial({ color: 0x7c2d12, bumpMap: featherBump, bumpScale: 0.01, roughness: 0.72 });
+        this._matFemale = new THREE.MeshStandardMaterial({ map: mkTex('#78553a', '#443022', '#a67c52'), bumpMap: featherBump, bumpScale: 0.015, roughness: 0.78 });
+        this._matTeal = new THREE.MeshStandardMaterial({ map: mkTex('#6b705c', '#3a3d30', '#9a9f88'), bumpMap: featherBump, bumpScale: 0.015, roughness: 0.76 });
+        this._matSpeculum = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.25, metalness: 0.48 });
+        this._matBill = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.42 });
+        this._matEye = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.1, metalness: 0.4 });
+        this._matWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
 
-        this._geoBody = new THREE.SphereGeometry(0.20, 12, 10);
-        this._geoNeck = new THREE.CylinderGeometry(0.055, 0.065, 0.09, 8);
-        this._geoHead = new THREE.SphereGeometry(0.085, 10, 8);
-        this._geoBill = new THREE.ConeGeometry(0.038, 0.11, 6);
-        this._geoWingArm = new THREE.BoxGeometry(0.18, 0.03, 0.14);
-        this._geoWingFore = new THREE.BoxGeometry(0.20, 0.025, 0.12);
-        this._geoPrimary = new THREE.BoxGeometry(0.16, 0.014, 0.045);
-        this._geoFoot = new THREE.BoxGeometry(0.06, 0.015, 0.08);
+        this._geoBody = new THREE.SphereGeometry(0.20, 18, 14);
+        this._geoNeck = new THREE.CylinderGeometry(0.052, 0.064, 0.088, 10);
+        this._geoHead = new THREE.SphereGeometry(0.085, 14, 10);
+        this._geoBill = new THREE.ConeGeometry(0.040, 0.115, 8);
+        this._geoWingArm = new THREE.BoxGeometry(0.18, 0.028, 0.14);
+        this._geoWingFore = new THREE.BoxGeometry(0.20, 0.022, 0.12);
+        this._geoPrimary = new THREE.BoxGeometry(0.17, 0.012, 0.042);
+        this._geoFoot = new THREE.BoxGeometry(0.065, 0.014, 0.085);
       }
 
       constructor(parentGroup, species = 'mallard_m') {
@@ -3834,39 +3984,51 @@
         this.scale = 0.9 + Math.random() * 0.22;
         this.root = new THREE.Group();
         this.root.scale.setScalar(this.scale);
+        this.bodyGroup = new THREE.Group();
+        this.root.add(this.bodyGroup);
         this.detailGroup = new THREE.Group();
+
+        this._seg = new THREE.Vector3();
+        this._toCenter = new THREE.Vector3();
+        this._closest = new THREE.Vector3();
+        this._tmpV = new THREE.Vector3();
+        this._tmpV2 = new THREE.Vector3();
+        this._tmpV3 = new THREE.Vector3();
+        this._tmpV4 = new THREE.Vector3();
+        this._tmpV5 = new THREE.Vector3();
 
         const bodyMat = species === 'mallard_m' ? DuckModel._matMaleBody : (species === 'mallard_f' ? DuckModel._matFemale : DuckModel._matTeal);
         const headMat = species === 'mallard_m' ? DuckModel._matMaleHead : bodyMat;
         const chestMat = species === 'mallard_m' ? DuckModel._matMaleChest : bodyMat;
 
+        // Convenção única: +Z = frente (bico), -Z = trás (cauda)
         this.body = new THREE.Mesh(DuckModel._geoBody, bodyMat);
-        this.body.scale.set(0.95, 0.85, 1.55);
+        this.body.scale.set(0.88, 0.80, 1.65);
         this.body.castShadow = true;
-        this.root.add(this.body);
+        this.bodyGroup.add(this.body);
 
         this.chest = new THREE.Mesh(DuckModel._geoBody, chestMat);
-        this.chest.scale.set(0.75, 0.72, 0.8);
-        this.chest.position.set(0, 0.02, -0.13);
-        this.root.add(this.chest);
+        this.chest.scale.set(0.80, 0.74, 0.82);
+        this.chest.position.set(0, 0.015, 0.13);
+        this.bodyGroup.add(this.chest);
 
         this.tail = new THREE.Mesh(DuckModel._geoBill, bodyMat);
-        this.tail.rotation.x = Math.PI * 0.42;
-        this.tail.position.set(0, 0.04, 0.30);
-        this.root.add(this.tail);
+        this.tail.rotation.x = -Math.PI * 0.42;
+        this.tail.position.set(0, 0.045, -0.32);
+        this.bodyGroup.add(this.tail);
 
-        // Cadeia de pescoço (3 segmentos) + cabeça + bico + olhos
+        // Cadeia de pescoço (3 segmentos) + cabeça + bico em espátula + olhos
         this.neckBase = new THREE.Group();
-        this.neckBase.position.set(0, 0.08, -0.22);
-        this.root.add(this.neckBase);
+        this.neckBase.position.set(0, 0.075, 0.21);
+        this.bodyGroup.add(this.neckBase);
 
         this.neckSegs = [];
         let parent = this.neckBase;
         for (let i = 0; i < 3; i++) {
           const seg = new THREE.Group();
-          seg.position.set(0, i === 0 ? 0 : 0.07, 0);
+          seg.position.set(0, i === 0 ? 0 : 0.068, 0);
           const m = new THREE.Mesh(DuckModel._geoNeck, (i === 0 && species === 'mallard_m') ? DuckModel._matWhite : headMat);
-          m.position.y = 0.035;
+          m.position.y = 0.034;
           seg.add(m);
           parent.add(seg);
           this.neckSegs.push(seg);
@@ -3874,7 +4036,7 @@
         }
 
         this.headGroup = new THREE.Group();
-        this.headGroup.position.set(0, 0.08, -0.02);
+        this.headGroup.position.set(0, 0.078, 0.02);
         parent.add(this.headGroup);
 
         this.headMesh = new THREE.Mesh(DuckModel._geoHead, headMat);
@@ -3882,34 +4044,36 @@
         this.headGroup.add(this.headMesh);
 
         const bill = new THREE.Mesh(DuckModel._geoBill, DuckModel._matBill);
-        bill.rotation.x = -Math.PI * 0.5;
-        bill.position.set(0, -0.01, -0.10);
+        bill.rotation.x = Math.PI * 0.5;
+        bill.scale.set(1.25, 1.05, 0.55);
+        bill.position.set(0, -0.012, 0.105);
         this.headGroup.add(bill);
 
         const eyeL = new THREE.Mesh(DuckModel._geoHead, DuckModel._matEye);
-        eyeL.scale.setScalar(0.18); eyeL.position.set(-0.065, 0.02, -0.045);
-        const eyeR = eyeL.clone(); eyeR.position.x = 0.065;
+        eyeL.scale.setScalar(0.18); eyeL.position.set(-0.062, 0.022, 0.048);
+        const eyeR = eyeL.clone(); eyeR.position.x = 0.062;
         this.detailGroup.add(eyeL, eyeR);
         this.headGroup.add(this.detailGroup);
 
-        // Pés palmados
+        // Pés palmados (recolhem para trás -Z em voo, estendem +Z no pouso)
         this.legsGroup = new THREE.Group();
-        const footL = new THREE.Mesh(DuckModel._geoFoot, DuckModel._matBill); footL.position.set(-0.08, -0.17, 0.02);
-        const footR = footL.clone(); footR.position.x = 0.08;
+        this.legsGroup.position.set(0, -0.14, -0.02);
+        const footL = new THREE.Mesh(DuckModel._geoFoot, DuckModel._matBill); footL.position.set(-0.075, -0.03, 0.02);
+        const footR = footL.clone(); footR.position.x = 0.075;
         this.legsGroup.add(footL, footR);
-        this.root.add(this.legsGroup);
+        this.bodyGroup.add(this.legsGroup);
 
-        // Asas articuladas em 3 seções (braço, antebraço, primárias em leque)
+        // Asas articuladas em 3 seções (braço, antebraço, 5 primárias em leque + speculum)
         this.leftWing = this._buildWing(-1, bodyMat);
         this.rightWing = this._buildWing(1, bodyMat);
-        this.root.add(this.leftWing.arm, this.rightWing.arm);
+        this.bodyGroup.add(this.leftWing.arm, this.rightWing.arm);
 
         parentGroup.add(this.root);
       }
 
       _buildWing(side, mat) {
         const arm = new THREE.Group();
-        arm.position.set(side * 0.14, 0.06, -0.04);
+        arm.position.set(side * 0.14, 0.055, 0.04);
         const armMesh = new THREE.Mesh(DuckModel._geoWingArm, mat);
         armMesh.position.x = side * 0.09;
         arm.add(armMesh);
@@ -3919,91 +4083,177 @@
         const foreMesh = new THREE.Mesh(DuckModel._geoWingFore, mat);
         foreMesh.position.x = side * 0.10;
         const spec = new THREE.Mesh(DuckModel._geoWingFore, DuckModel._matSpeculum);
-        spec.scale.set(0.45, 1.1, 0.5); spec.position.set(side * 0.07, 0.005, 0.03);
+        spec.scale.set(0.48, 1.15, 0.52); spec.position.set(side * 0.07, 0.006, -0.03);
         fore.add(foreMesh, spec);
         arm.add(fore);
 
         const primaries = new THREE.Group();
         primaries.position.set(side * 0.19, 0, 0);
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 5; i++) {
           const p = new THREE.Mesh(DuckModel._geoPrimary, mat);
-          p.position.set(side * 0.08, 0, i * 0.032 - 0.02);
-          p.rotation.y = -side * (i * 0.14);
+          p.position.set(side * 0.08, 0, -i * 0.028 + 0.02);
+          p.rotation.y = side * (i * 0.12);
           primaries.add(p);
         }
         fore.add(primaries);
         return { arm, fore, primaries };
       }
 
-      animate(state, flapPhase, distToCam) {
+      animate(state, flapPhase, distToCam, limpFactor = 0, wounded = false) {
         this.detailGroup.visible = distToCam < 160;
         const s = Math.sin(flapPhase);
         const c = Math.cos(flapPhase);
+        let bodyBob = 0;
 
         if (state === 'SWIMMING' || state === 'FORAGING' || state === 'ALERT' || state === 'FLOATING') {
-          this.leftWing.arm.rotation.set(0, 0, -1.25);
-          this.rightWing.arm.rotation.set(0, 0, 1.25);
-          this.leftWing.fore.rotation.set(0, 0, 1.0);
-          this.rightWing.fore.rotation.set(0, 0, -1.0);
-          this.legsGroup.rotation.x = 0;
+          this.leftWing.arm.rotation.set(0, 0, 1.28);
+          this.rightWing.arm.rotation.set(0, 0, -1.28);
+          this.leftWing.fore.rotation.set(0, 0, -1.05);
+          this.rightWing.fore.rotation.set(0, 0, 1.05);
+          this.leftWing.primaries.rotation.set(0, 0, 0);
+          this.rightWing.primaries.rotation.set(0, 0, 0);
+          this.legsGroup.rotation.x = 0.2;
 
           if (state === 'FORAGING') {
-            this.neckBase.rotation.x = -0.95 + s * 0.25;
-          } else if (state === 'ALERT') {
-            this.neckBase.rotation.x = 0.25;
-            this.headGroup.rotation.y = Math.sin(flapPhase * 0.4) * 0.55;
-          } else {
-            this.neckBase.rotation.x = 0.05 + s * 0.06;
+            this.neckBase.rotation.x = 1.05 + s * 0.22;
+            this.neckSegs[0].rotation.x = 0.12;
+            this.neckSegs[1].rotation.x = 0.12;
+            this.neckSegs[2].rotation.x = 0.1;
             this.headGroup.rotation.y = 0;
+          } else if (state === 'ALERT') {
+            this.neckBase.rotation.x = -0.18;
+            this.neckSegs[0].rotation.x = 0.05;
+            this.neckSegs[1].rotation.x = -0.05;
+            this.neckSegs[2].rotation.x = 0;
+            this.headGroup.rotation.y = Math.sin(flapPhase * 0.45) * 0.62;
+          } else {
+            this.neckBase.rotation.x = -0.05 + s * 0.05;
+            this.neckSegs[0].rotation.x = 0.22;
+            this.neckSegs[1].rotation.x = -0.38;
+            this.neckSegs[2].rotation.x = 0.18;
+            this.headGroup.rotation.y = Math.sin(flapPhase * 0.25) * 0.18;
           }
-          this.root.rotation.z = state === 'FLOATING' ? 0.65 : s * 0.04;
+          this.bodyGroup.position.y = 0;
+          this.bodyGroup.rotation.z = state === 'FLOATING' ? 0 : s * 0.04;
         } else if (state === 'GLIDING') {
-          this.leftWing.arm.rotation.set(0, 0, 0.08);
-          this.rightWing.arm.rotation.set(0, 0, -0.08);
-          this.leftWing.fore.rotation.set(0, 0, -0.06);
-          this.rightWing.fore.rotation.set(0, 0, 0.06);
-          this.neckBase.rotation.x = -0.25;
-          this.legsGroup.rotation.x = 1.2;
+          this.leftWing.arm.rotation.set(0, 0, -0.08);
+          this.rightWing.arm.rotation.set(0, 0, 0.08);
+          this.leftWing.fore.rotation.set(0, 0, 0.06);
+          this.rightWing.fore.rotation.set(0, 0, -0.06);
+          this.leftWing.primaries.rotation.set(0, 0, 0.04);
+          this.rightWing.primaries.rotation.set(0, 0, -0.04);
+          this.neckBase.rotation.x = 0.48;
+          this.neckSegs[0].rotation.x = 0.15;
+          this.neckSegs[1].rotation.x = 0.12;
+          this.neckSegs[2].rotation.x = 0.08;
+          this.headGroup.rotation.y = 0;
+          this.legsGroup.rotation.x = 1.25;
+          this.bodyGroup.position.y = 0;
+          this.bodyGroup.rotation.z = 0;
         } else if (state === 'LANDING') {
-          this.leftWing.arm.rotation.set(0.45, 0, 0.35 + s * 0.35);
-          this.rightWing.arm.rotation.set(0.45, 0, -0.35 - s * 0.35);
-          this.leftWing.fore.rotation.set(0, 0, c * 0.25);
-          this.rightWing.fore.rotation.set(0, 0, -c * 0.25);
-          this.legsGroup.rotation.x = -0.65;
-          this.neckBase.rotation.x = 0.1;
+          this.leftWing.arm.rotation.set(-0.38, -0.28, -0.35 - s * 0.38);
+          this.rightWing.arm.rotation.set(-0.38, 0.28, 0.35 + s * 0.38);
+          this.leftWing.fore.rotation.set(0, 0, -c * 0.28);
+          this.rightWing.fore.rotation.set(0, 0, c * 0.28);
+          this.leftWing.primaries.rotation.set(0, 0, -c * 0.2);
+          this.rightWing.primaries.rotation.set(0, 0, c * 0.2);
+          this.legsGroup.rotation.x = -0.72;
+          this.neckBase.rotation.x = 0.25;
+          this.neckSegs[0].rotation.x = 0.05;
+          this.neckSegs[1].rotation.x = -0.1;
+          this.neckSegs[2].rotation.x = 0.05;
+          this.headGroup.rotation.y = 0;
+          this.bodyGroup.position.y = -s * 0.02;
+        } else if (state === 'FALLING' || state === 'CORPSE') {
+          if (wounded && state === 'FALLING') {
+            this.leftWing.arm.rotation.set(0, 0, -s * 0.85);
+            this.rightWing.arm.rotation.set(0, 0, 0.55 + c * 0.2);
+            this.leftWing.fore.rotation.set(0, 0, c * 0.4);
+            this.rightWing.fore.rotation.set(0, 0, -0.5);
+          } else {
+            // Asas fechadas/flácidas ao morrer e pescoço pendente
+            this.leftWing.arm.rotation.set(0.15, 0, 0.95);
+            this.rightWing.arm.rotation.set(0.15, 0, -0.95);
+            this.leftWing.fore.rotation.set(0, 0, -0.75);
+            this.rightWing.fore.rotation.set(0, 0, 0.75);
+            this.leftWing.primaries.rotation.set(0, 0, 0);
+            this.rightWing.primaries.rotation.set(0, 0, 0);
+          }
+          const droop = 0.55 + limpFactor * 0.35;
+          this.neckBase.rotation.x = droop;
+          this.neckSegs[0].rotation.x = 0.32;
+          this.neckSegs[1].rotation.x = 0.28 * (1 + limpFactor * 0.5);
+          this.neckSegs[2].rotation.x = 0.22;
+          this.neckSegs[1].rotation.z = limpFactor * 0.35;
+          this.headGroup.rotation.y = limpFactor * 0.4;
+          this.legsGroup.rotation.x = 0.85;
+          this.bodyGroup.position.y = 0;
+          this.bodyGroup.rotation.z = 0;
         } else {
-          // TAKING_OFF, FLYING, FLEEING, FALLING
-          const amp = state === 'FALLING' ? 0.25 : 0.72;
-          this.leftWing.arm.rotation.set(0, 0, s * amp);
-          this.rightWing.arm.rotation.set(0, 0, -s * amp);
-          this.leftWing.fore.rotation.set(0, 0, c * amp * 0.65);
-          this.rightWing.fore.rotation.set(0, 0, -c * amp * 0.65);
-          this.neckBase.rotation.x = -0.35;
-          this.legsGroup.rotation.x = 1.3;
+          // TAKING_OFF, FLYING, FLEEING: ciclo assimétrico (downstroke estendido, upstroke dobrado com defasagem)
+          const TWO_PI = Math.PI * 2;
+          const p = ((flapPhase % TWO_PI) + TWO_PI) % TWO_PI;
+          const downFrac = 0.42;
+          const split = downFrac * TWO_PI;
+          const amp = (state === 'TAKING_OFF' || state === 'FLEEING') ? 0.88 : 0.68;
+
+          let armAngle, foreFold, primLag;
+          if (p < split) {
+            const u = p / split;
+            armAngle = Math.cos(u * Math.PI) * amp; // +amp -> -amp (desce com força)
+            foreFold = -Math.sin(u * Math.PI) * 0.14; // estendida
+            primLag = Math.sin(u * Math.PI) * 0.28;
+          } else {
+            const u = (p - split) / (TWO_PI - split);
+            armAngle = -Math.cos(u * Math.PI) * amp; // -amp -> +amp (sobe)
+            foreFold = Math.sin(u * Math.PI) * 0.68; // dobra no cotovelo/pulso
+            primLag = -Math.sin(u * Math.PI) * 0.42;
+          }
+
+          // Lado esquerdo (-1): +rotation.z abaixa a asa, -rotation.z levanta
+          this.leftWing.arm.rotation.set(0, 0, -armAngle);
+          this.rightWing.arm.rotation.set(0, 0, armAngle);
+          this.leftWing.fore.rotation.set(0, 0, foreFold);
+          this.rightWing.fore.rotation.set(0, 0, -foreFold);
+          this.leftWing.primaries.rotation.set(0, 0, primLag);
+          this.rightWing.primaries.rotation.set(0, 0, -primLag);
+
+          bodyBob = -Math.sin((p / TWO_PI) * TWO_PI) * 0.024 * (amp / 0.68);
+          this.bodyGroup.position.y = bodyBob;
+          this.bodyGroup.rotation.z = 0;
+
+          this.neckBase.rotation.x = 0.56;
+          this.neckSegs[0].rotation.x = 0.12;
+          this.neckSegs[1].rotation.x = 0.08;
+          this.neckSegs[2].rotation.x = 0.04;
+          this.headGroup.rotation.y = 0;
+          this.legsGroup.rotation.x = 1.25;
         }
+        return bodyBob;
       }
 
-      // Hitboxes por parte: cabeça, pescoço, corpo, asa
+      // Hitboxes por parte: cabeça, pescoço, corpo, asa (zero alocação)
       intersectSegment(p0, p1) {
         const s = this.scale;
         const parts = [
-          { name: 'head', pos: this.headMesh.getWorldPosition(this._tmpV || (this._tmpV = new THREE.Vector3())), r: 0.11 * s },
-          { name: 'neck', pos: this.neckSegs[1].getWorldPosition(this._tmpV2 || (this._tmpV2 = new THREE.Vector3())), r: 0.09 * s },
-          { name: 'body', pos: this.body.getWorldPosition(this._tmpV3 || (this._tmpV3 = new THREE.Vector3())), r: 0.24 * s },
-          { name: 'wing', pos: this.leftWing.fore.getWorldPosition(this._tmpV4 || (this._tmpV4 = new THREE.Vector3())), r: 0.20 * s },
-          { name: 'wing', pos: this.rightWing.fore.getWorldPosition(this._tmpV5 || (this._tmpV5 = new THREE.Vector3())), r: 0.20 * s },
+          { name: 'head', pos: this.headMesh.getWorldPosition(this._tmpV), r: 0.11 * s },
+          { name: 'neck', pos: this.neckSegs[1].getWorldPosition(this._tmpV2), r: 0.09 * s },
+          { name: 'body', pos: this.body.getWorldPosition(this._tmpV3), r: 0.24 * s },
+          { name: 'wing', pos: this.leftWing.fore.getWorldPosition(this._tmpV4), r: 0.20 * s },
+          { name: 'wing', pos: this.rightWing.fore.getWorldPosition(this._tmpV5), r: 0.20 * s },
         ];
 
-        const seg = new THREE.Vector3().subVectors(p1, p0);
-        const segLenSq = seg.lengthSq();
+        this._seg.subVectors(p1, p0);
+        const segLenSq = this._seg.lengthSq();
         if (segLenSq < 1e-10) return null;
 
-        for (const part of parts) {
-          const toCenter = new THREE.Vector3().subVectors(part.pos, p0);
-          const t = THREE.MathUtils.clamp(toCenter.dot(seg) / segLenSq, 0, 1);
-          const closest = p0.clone().addScaledVector(seg, t);
-          if (closest.distanceToSquared(part.pos) <= part.r * part.r) {
-            return { part: part.name, point: closest, t };
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i];
+          this._toCenter.subVectors(part.pos, p0);
+          const t = THREE.MathUtils.clamp(this._toCenter.dot(this._seg) / segLenSq, 0, 1);
+          this._closest.copy(p0).addScaledVector(this._seg, t);
+          if (this._closest.distanceToSquared(part.pos) <= part.r * part.r) {
+            return { part: part.name, point: this._closest.clone(), t };
           }
         }
         return null;
@@ -4011,11 +4261,12 @@
     }
 
     class DuckBrain {
-      constructor(id, parentGroup, lake, feathers, duckAudio) {
+      constructor(id, parentGroup, lake, feathers, duckAudio, modeRef) {
         this.id = id;
         this.lake = lake;
         this.feathers = feathers;
         this.audio = duckAudio;
+        this.modeRef = modeRef || null;
 
         const speciesList = ['mallard_m', 'mallard_f', 'teal'];
         this.species = speciesList[id % 3];
@@ -4029,11 +4280,30 @@
         this.targetPoint = new THREE.Vector3();
         this.alarm = 0;
         this.stateTimer = 0;
-        this.flapPhase = Math.random() * 6.28;
+        this.flapPhase = Math.random() * Math.PI * 2;
         this.quackTimer = 1 + Math.random() * 4;
         this.wounded = false;
         this.flock = null;
         this.slotIdx = 0;
+        this.corpseTimer = 0;
+        this.corpseType = 'water';
+        this.settled = false;
+        this.limpFactor = 0;
+        this.prevYaw = 0;
+        this.rollAngle = 0;
+        this.onDuckDied = null;
+
+        // Vetores pré-alocados (zero alocação por frame)
+        this._fwd = new THREE.Vector3(0, 0, 1);
+        this._right = new THREE.Vector3(1, 0, 0);
+        this._up = new THREE.Vector3(0, 1, 0);
+        this._worldUp = new THREE.Vector3(0, 1, 0);
+        this._desired = new THREE.Vector3();
+        this._vTarget = new THREE.Vector3();
+        this._swimDir = new THREE.Vector3();
+        this._angVel = new THREE.Vector3();
+        this._mat4 = new THREE.Matrix4();
+        this._targetQuat = new THREE.Quaternion();
       }
 
       spawnInFlock(flock, slotIdx, startPos, startVel, initialState = 'FLYING') {
@@ -4041,17 +4311,25 @@
         this.slotIdx = slotIdx;
         this.active = true;
         this.wounded = false;
+        this.settled = false;
+        this.corpseTimer = 0;
+        this.limpFactor = 0;
+        this.rollAngle = 0;
         this.alarm = 0;
         this.state = initialState;
         this.stateTimer = 4 + Math.random() * 8;
         this.pos.copy(startPos);
         this.vel.copy(startVel);
+        this.prevYaw = Math.atan2(startVel.x, startVel.z);
+        this.flapPhase = Math.random() * Math.PI * 2;
+        this.model.root.scale.setScalar(this.model.scale);
+        this.model.root.quaternion.identity();
         this.model.root.visible = true;
         this.model.root.position.copy(this.pos);
       }
 
       onAlarm(amount, spookCooldown) {
-        if (!this.active || this.state === 'FALLING' || this.state === 'FLOATING') return;
+        if (!this.active || this.state === 'FALLING' || this.state === 'CORPSE') return;
         this.alarm = Math.min(1.0, this.alarm + amount);
         if (this.alarm >= 0.72 && this.state !== 'FLEEING' && this.state !== 'TAKING_OFF') {
           if (this.pos.y <= DUCK_WATER_LEVEL + 0.5) {
@@ -4070,22 +4348,33 @@
         }
       }
 
-      onHit(part, bulletVel, speedOfSound) {
+      onHit(part, bulletVel, speedOfSound, bulletMass = 0.01134) {
+        if (this.state === 'CORPSE') return 'corpse';
         const dist = this.pos.length();
+        const bSpeed = bulletVel.length();
+        const keScale = THREE.MathUtils.clamp((0.5 * bulletMass * bSpeed * bSpeed) / 3000, 0.7, 2.0);
         const col = this.species === 'mallard_m' ? 0x94a3b8 : 0x78553a;
-        this.feathers.spawn(this.pos, col, part === 'head' ? 20 : 14);
+        const featherCount = Math.round((part === 'head' ? 20 : 14) * keScale);
+        this.feathers.spawn(this.pos, col, featherCount);
         this.audio.playBirdThump(this.pos, dist, speedOfSound);
+
+        this._angVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14);
+        this.limpFactor = 0.25 + Math.random() * 0.75;
+        this.settled = false;
+        this._desired.copy(bulletVel).normalize();
 
         if (part === 'wing' && !this.wounded && this.pos.y > DUCK_WATER_LEVEL + 2.0) {
           this.wounded = true;
           this.state = 'FALLING';
-          this.vel.addScaledVector(bulletVel.clone().normalize(), 3.0);
+          this.vel.addScaledVector(this._desired, 3.0);
           return 'wounded';
         } else {
+          const wasWounded = this.wounded;
+          this.wounded = false;
           this.state = 'FALLING';
-          this.vel.multiplyScalar(0.35);
-          this.vel.addScaledVector(bulletVel.clone().normalize(), 4.5);
-          return part;
+          this.vel.multiplyScalar(0.55);
+          this.vel.addScaledVector(this._desired, 4.5 * keScale);
+          return wasWounded ? 'fatal_wounded' : part;
         }
       }
 
@@ -4093,62 +4382,106 @@
         if (!this.active) return;
         const distToCam = this.pos.distanceTo(camPos);
 
+        if (this.state === 'CORPSE') {
+          this.corpseTimer += dt;
+          if (this.corpseTimer >= DUCK_CORPSE_TIME) {
+            this.active = false;
+            this.model.root.visible = false;
+            return;
+          }
+          const rem = DUCK_CORPSE_TIME - this.corpseTimer;
+          if (rem < 3.0) {
+            const fade = Math.max(0, rem / 3.0);
+            this.model.root.scale.setScalar(this.model.scale * (0.15 + 0.85 * fade));
+          }
+          if (this.corpseType === 'water') {
+            this.pos.x += windVec.x * 0.15 * dt;
+            this.pos.z += windVec.z * 0.15 * dt;
+            this.pos.y = DUCK_WATER_LEVEL + 0.02 + Math.sin(this.corpseTimer * 1.6 + this.id) * 0.015;
+            this.model.root.position.copy(this.pos);
+          }
+          return;
+        }
+
         // Decaimento de alarme
         this.alarm = Math.max(0, this.alarm - dt * 0.08);
         this.stateTimer -= dt;
 
-        // Som de grasnido e bater de asas
+        // Som de grasnido
         this.quackTimer -= dt;
-        if (this.quackTimer <= 0 && this.state !== 'FALLING' && this.state !== 'FLOATING') {
+        if (this.quackTimer <= 0 && this.state !== 'FALLING') {
           this.quackTimer = (this.state === 'FLEEING' ? 0.9 : 3.5) + Math.random() * 4.5;
           if (Math.random() < 0.55) this.audio.playQuack(this.pos, distToCam, speedOfSound, this.isMale, this.state === 'FLEEING');
         }
 
         if (this.state === 'FALLING') {
           this.vel.y -= PHYSICS.GRAVITY * dt;
-          this.vel.x *= Math.exp(-dt * 0.8);
-          this.vel.z *= Math.exp(-dt * 0.8);
+          const drag = Math.exp(-dt * (this.wounded ? 0.55 : 0.75));
+          this.vel.x = this.vel.x * drag + windVec.x * 0.35 * dt;
+          this.vel.z = this.vel.z * drag + windVec.z * 0.35 * dt;
           if (this.wounded) {
-            this.vel.x += Math.cos(this.flapPhase) * 8.0 * dt;
-            this.vel.z += Math.sin(this.flapPhase) * 8.0 * dt;
+            this.vel.x += Math.cos(this.flapPhase * 0.6) * 10.0 * dt;
+            this.vel.z += Math.sin(this.flapPhase * 0.6) * 10.0 * dt;
           }
           this.pos.addScaledVector(this.vel, dt);
-          this.model.root.rotation.x += dt * 4.5;
-          this.model.root.rotation.z += dt * 6.0;
+          this.model.root.rotation.x += this._angVel.x * dt;
+          this.model.root.rotation.y += this._angVel.y * dt;
+          this.model.root.rotation.z += this._angVel.z * dt;
 
           const groundY = Math.max(DUCK_WATER_LEVEL, Lake.getMarshHeight(this.pos.x, this.pos.z));
           if (this.pos.y <= groundY) {
             this.pos.y = groundY;
             if (groundY <= DUCK_WATER_LEVEL + 0.05) {
-              this.state = 'FLOATING';
-              this.stateTimer = 18.0;
-              this.lake.addRipple(this.pos.x, this.pos.z, 1.5);
+              this.corpseType = 'water';
+              this.state = 'CORPSE';
+              this.settled = true;
+              this.corpseTimer = 0;
+              this.lake.addRipple(this.pos.x, this.pos.z, 1.6);
               this.audio.playSplash(this.pos, distToCam, speedOfSound, true);
+              this.vel.set(0, 0, 0);
+              this.model.root.rotation.set(0, Math.random() * Math.PI * 2, Math.PI * 0.92);
+              if (this.wounded && this.onDuckDied) { this.wounded = false; this.onDuckDied(this); }
+              if (this.modeRef) this.modeRef.registerCorpse(this);
+            } else if (Math.abs(this.vel.y) > 3.5) {
+              // Quique curto ao atingir solo duro
+              this.vel.y = Math.abs(this.vel.y) * 0.28;
+              this.vel.x *= 0.4;
+              this.vel.z *= 0.4;
+              this._angVel.multiplyScalar(0.5);
+              this.feathers.spawn(this.pos, 0x9ca3af, 6);
+              if (this.wounded && this.onDuckDied) { this.wounded = false; this.onDuckDied(this); }
             } else {
-              this.state = 'FLOATING';
-              this.stateTimer = 18.0;
+              this.corpseType = 'ground';
+              this.state = 'CORPSE';
+              this.settled = true;
+              this.corpseTimer = 0;
+              this.vel.set(0, 0, 0);
+              this.model.root.rotation.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI * 2, (Math.random() < 0.5 ? 1 : -1) * (1.25 + Math.random() * 0.5));
+              if (this.wounded && this.onDuckDied) { this.wounded = false; this.onDuckDied(this); }
+              if (this.modeRef) this.modeRef.registerCorpse(this);
             }
-            this.vel.set(0, 0, 0);
-            this.model.root.rotation.set(0, this.model.root.rotation.y, 0);
           }
-        } else if (this.state === 'FLOATING') {
-          this.pos.x += windVec.x * 0.15 * dt;
-          this.pos.z += windVec.z * 0.15 * dt;
-          this.pos.y = Math.max(DUCK_WATER_LEVEL, Lake.getMarshHeight(this.pos.x, this.pos.z));
-          if (this.stateTimer <= 0) this.active = false;
-        } else if (this.state === 'SWIMMING' || this.state === 'FORAGING' || this.state === 'ALERT') {
+          this.flapPhase += dt * (this.wounded ? 16.0 : 4.0);
+          this.model.root.position.copy(this.pos);
+          this.model.animate(this.state, this.flapPhase, distToCam, this.limpFactor, this.wounded);
+          this.model.root.visible = this.active;
+          return;
+        }
+
+        if (this.state === 'SWIMMING' || this.state === 'FORAGING' || this.state === 'ALERT') {
           if (this.stateTimer <= 0) {
             const r = Math.random();
             if (r < 0.45) { this.state = 'FORAGING'; this.stateTimer = 3 + Math.random() * 4; }
             else if (r < 0.85) { this.state = 'SWIMMING'; this.stateTimer = 4 + Math.random() * 5; }
             else { this.state = 'TAKING_OFF'; this.stateTimer = 1.6; }
           }
-          const swimDir = new THREE.Vector3(Math.sin(this.id + this.flapPhase * 0.05), 0, Math.cos(this.id + this.flapPhase * 0.05)).normalize();
-          this.vel.lerp(swimDir.multiplyScalar(this.state === 'SWIMMING' ? 1.4 : 0.4), dt * 1.5);
+          this._swimDir.set(Math.sin(this.id + this.flapPhase * 0.05), 0, Math.cos(this.id + this.flapPhase * 0.05)).normalize();
+          this._swimDir.multiplyScalar(this.state === 'SWIMMING' ? 1.4 : 0.4);
+          this.vel.lerp(this._swimDir, dt * 1.5);
           this.pos.addScaledVector(this.vel, dt);
           this.pos.y = DUCK_WATER_LEVEL + 0.08;
         } else if (this.state === 'TAKING_OFF') {
-          this.vel.y = THREE.MathUtils.lerp(this.vel.y, 4.5, dt * 2.5);
+          this.vel.y = THREE.MathUtils.lerp(this.vel.y, 4.8, dt * 2.5);
           const horiz = Math.hypot(this.vel.x, this.vel.z) || 1;
           this.vel.x = (this.vel.x / horiz) * 12.0;
           this.vel.z = (this.vel.z / horiz) * 12.0;
@@ -4159,13 +4492,12 @@
           }
         } else {
           // FLYING, GLIDING, LANDING, FLEEING (boids em V)
-          const desired = new THREE.Vector3();
           if (this.state === 'FLEEING') {
-            desired.copy(this.pos).sub(camPos).setY(22).normalize().multiplyScalar(DUCK_FLIGHT_SPEED * 1.25);
+            this._desired.copy(this.pos).sub(camPos).setY(22).normalize().multiplyScalar(DUCK_FLIGHT_SPEED * 1.25);
             if (this.pos.distanceTo(camPos) > 420) this.active = false;
           } else if (this.state === 'LANDING') {
-            const lakeTarget = new THREE.Vector3(this.flock.homeX, DUCK_WATER_LEVEL + 0.1, this.flock.homeZ);
-            desired.subVectors(lakeTarget, this.pos).normalize().multiplyScalar(9.5);
+            this._vTarget.set(this.flock.homeX, DUCK_WATER_LEVEL + 0.1, this.flock.homeZ);
+            this._desired.subVectors(this._vTarget, this.pos).normalize().multiplyScalar(9.5);
             if (this.pos.y <= DUCK_WATER_LEVEL + 0.25) {
               this.state = 'SWIMMING';
               this.stateTimer = 6 + Math.random() * 6;
@@ -4175,13 +4507,13 @@
           } else {
             // Segue líder em formação em V
             const side = (this.slotIdx % 2 === 0 ? 1 : -1) * Math.ceil(this.slotIdx / 2);
-            const fwd = flockLeaderVel.clone().normalize();
-            const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-            const vTarget = flockLeaderPos.clone()
-              .addScaledVector(fwd, -Math.abs(side) * 2.4)
-              .addScaledVector(right, side * 2.2);
-            desired.subVectors(vTarget, this.pos).multiplyScalar(1.8).add(flockLeaderVel);
-            desired.clampLength(14, DUCK_FLIGHT_SPEED * 1.15);
+            this._fwd.copy(flockLeaderVel).normalize();
+            this._right.set(-this._fwd.z, 0, this._fwd.x);
+            this._vTarget.copy(flockLeaderPos)
+              .addScaledVector(this._fwd, -Math.abs(side) * 2.4)
+              .addScaledVector(this._right, side * 2.2);
+            this._desired.subVectors(this._vTarget, this.pos).multiplyScalar(1.8).add(flockLeaderVel);
+            this._desired.clampLength(14, DUCK_FLIGHT_SPEED * 1.15);
 
             if (this.stateTimer <= 0 && this.pos.z > -320 && this.pos.z < -45 && Math.abs(this.pos.x) < 120) {
               this.state = Math.random() < 0.45 ? 'LANDING' : 'GLIDING';
@@ -4190,19 +4522,73 @@
           }
 
           // Vento influencia deriva em voo
-          desired.x += windVec.x * 0.45;
-          desired.z += windVec.z * 0.45;
-          this.vel.lerp(desired, dt * 2.2);
+          this._desired.x += windVec.x * 0.45;
+          this._desired.z += windVec.z * 0.45;
+          this.vel.lerp(this._desired, dt * 2.2);
           this.pos.addScaledVector(this.vel, dt);
         }
 
-        const flapRate = this.state === 'FLEEING' || this.state === 'TAKING_OFF' ? 18.0 : (this.state === 'FLYING' ? 13.0 : 2.5);
-        this.flapPhase += dt * flapRate;
-        this.model.root.position.copy(this.pos);
-        if (this.vel.lengthSq() > 0.2 && this.state !== 'FALLING' && this.state !== 'FLOATING') {
-          this.model.root.lookAt(this.pos.clone().add(this.vel));
+        // Frequência de batida mapeada para DUCK_WING_FREQ_MIN..MAX (Hz -> rad/s)
+        const TWO_PI = Math.PI * 2;
+        const prevMod = ((this.flapPhase % TWO_PI) + TWO_PI) % TWO_PI;
+        let flapHz = 0.4;
+        if (this.state === 'FLEEING' || this.state === 'TAKING_OFF') flapHz = DUCK_WING_FREQ_MAX;
+        else if (this.state === 'FLYING') flapHz = THREE.MathUtils.lerp(DUCK_WING_FREQ_MIN, DUCK_WING_FREQ_MAX, 0.45);
+        else if (this.state === 'LANDING') flapHz = DUCK_WING_FREQ_MIN;
+        this.flapPhase += dt * flapHz * TWO_PI;
+        const currMod = ((this.flapPhase % TWO_PI) + TWO_PI) % TWO_PI;
+
+        // Sincronizar som de batida no downstroke quando próximo
+        if (flapHz >= DUCK_WING_FREQ_MIN && distToCam < 90 && prevMod < 1.3 && currMod >= 1.3) {
+          this.audio.playWingFlap(this.pos, distToCam, speedOfSound);
         }
-        this.model.animate(this.state, this.flapPhase, distToCam);
+
+        // Orientação por quaternion a partir da velocidade (+Z = frente) com slerp e bank/roll
+        this.model.root.position.copy(this.pos);
+        if (this.vel.lengthSq() > 0.05) {
+          this._fwd.copy(this.vel).normalize();
+          if (this.state === 'LANDING') {
+            this._fwd.y = Math.min(0.45, this._fwd.y + 0.35);
+            this._fwd.normalize();
+          } else if (this.state === 'TAKING_OFF') {
+            this._fwd.y = Math.min(0.55, this._fwd.y + 0.18);
+            this._fwd.normalize();
+          }
+
+          const yaw = Math.atan2(this._fwd.x, this._fwd.z);
+          let dyaw = yaw - this.prevYaw;
+          if (dyaw > Math.PI) dyaw -= TWO_PI;
+          if (dyaw < -Math.PI) dyaw += TWO_PI;
+          this.prevYaw = yaw;
+
+          const yawRate = dt > 0.0001 ? THREE.MathUtils.clamp(dyaw / dt, -3.5, 3.5) : 0;
+          const isFlying = this.state === 'FLYING' || this.state === 'GLIDING' || this.state === 'FLEEING';
+          const targetRoll = isFlying ? THREE.MathUtils.clamp(-yawRate * 0.28, -0.65, 0.65) : 0;
+          this.rollAngle = THREE.MathUtils.lerp(this.rollAngle, targetRoll, Math.min(1, dt * 6.0));
+
+          const upRef = Math.abs(this._fwd.y) > 0.95 ? this._swimDir.set(0, 0, 1) : this._worldUp;
+          this._right.crossVectors(upRef, this._fwd).normalize();
+          this._up.crossVectors(this._fwd, this._right).normalize();
+
+          if (Math.abs(this.rollAngle) > 0.001) {
+            const cr = Math.cos(this.rollAngle), sr = Math.sin(this.rollAngle);
+            const rx = this._right.x * cr + this._up.x * sr;
+            const ry = this._right.y * cr + this._up.y * sr;
+            const rz = this._right.z * cr + this._up.z * sr;
+            this._up.set(
+              this._up.x * cr - this._right.x * sr,
+              this._up.y * cr - this._right.y * sr,
+              this._up.z * cr - this._right.z * sr
+            ).normalize();
+            this._right.set(rx, ry, rz).normalize();
+          }
+
+          this._mat4.makeBasis(this._right, this._up, this._fwd);
+          this._targetQuat.setFromRotationMatrix(this._mat4);
+          this.model.root.quaternion.slerp(this._targetQuat, Math.min(1, DUCK_TURN_RATE * dt));
+        }
+
+        this.model.animate(this.state, this.flapPhase, distToCam, this.limpFactor, this.wounded);
         this.model.root.visible = this.active;
       }
     }
@@ -4219,6 +4605,7 @@
         this.homeX = (Math.random() - 0.5) * 140;
         this.homeZ = -80 - Math.random() * 210;
         this.spookCooldown = DUCK_SPOOK_TIME;
+        this._nextPos = new THREE.Vector3();
       }
 
       updateLeader(dt) {
@@ -4226,10 +4613,10 @@
         const nx = Math.sin(this.orbitAngle) * this.orbitRadius;
         const nz = -165 + Math.cos(this.orbitAngle) * (this.orbitRadius * 0.65);
         const ny = this.altitude + Math.sin(this.orbitAngle * 2.0) * 3.5;
-        const next = new THREE.Vector3(nx, ny, nz);
-        this.leaderVel.subVectors(next, this.leaderPos).divideScalar(Math.max(0.001, dt));
+        this._nextPos.set(nx, ny, nz);
+        this.leaderVel.subVectors(this._nextPos, this.leaderPos).divideScalar(Math.max(0.001, dt));
         this.leaderVel.clampLength(15, 24);
-        this.leaderPos.copy(next);
+        this.leaderPos.copy(this._nextPos);
       }
     }
 
@@ -4240,12 +4627,14 @@
         const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.30, 0.65), furMat);
         body.position.y = 0.35; body.castShadow = true;
         const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.25), furMat);
-        head.position.set(0, 0.55, -0.35); head.castShadow = true;
+        head.position.set(0, 0.55, 0.35); head.castShadow = true;
         this.group.add(body, head);
         this.pos = new THREE.Vector3(4, Lake.getMarshHeight(4, -6), -6);
         this.home = this.pos.clone();
         this.targetDuck = null;
         this.carrying = false;
+        this._delta = new THREE.Vector3();
+        this._lookTarget = new THREE.Vector3();
         this.group.position.copy(this.pos);
         this.group.visible = DOG_ENABLED;
         parentGroup.add(this.group);
@@ -4253,18 +4642,19 @@
 
       update(dt, ducks) {
         if (!DOG_ENABLED) return;
-        if (!this.targetDuck) {
-          this.targetDuck = ducks.find((d) => d.active && d.state === 'FLOATING');
+        if (!this.targetDuck || !this.targetDuck.active || this.targetDuck.state !== 'CORPSE') {
+          if (!this.carrying) this.targetDuck = ducks.find((d) => d.active && d.state === 'CORPSE') || null;
         }
         const dest = this.targetDuck ? (this.carrying ? this.home : this.targetDuck.pos) : this.home;
-        const delta = new THREE.Vector3().subVectors(dest, this.pos);
-        delta.y = 0;
-        const dist = delta.length();
+        this._delta.subVectors(dest, this.pos);
+        this._delta.y = 0;
+        const dist = this._delta.length();
         if (dist > 0.8) {
-          delta.normalize();
-          this.pos.addScaledVector(delta, 5.5 * dt);
+          this._delta.normalize();
+          this.pos.addScaledVector(this._delta, 5.5 * dt);
           this.pos.y = Math.max(DUCK_WATER_LEVEL - 0.15, Lake.getMarshHeight(this.pos.x, this.pos.z));
-          this.group.lookAt(this.pos.clone().add(delta));
+          this._lookTarget.copy(this.pos).add(this._delta);
+          this.group.lookAt(this._lookTarget);
         } else if (this.targetDuck) {
           if (!this.carrying) {
             this.carrying = true;
@@ -4276,7 +4666,7 @@
           }
         }
         if (this.carrying && this.targetDuck) {
-          this.targetDuck.pos.copy(this.pos).add(new THREE.Vector3(0, 0.45, -0.35));
+          this.targetDuck.pos.set(this.pos.x, this.pos.y + 0.45, this.pos.z);
           this.targetDuck.model.root.position.copy(this.targetDuck.pos);
         }
         this.group.position.copy(this.pos);
@@ -4299,31 +4689,71 @@
 
         this.ducks = [];
         for (let i = 0; i < DUCK_MAX_ACTIVE; i++) {
-          this.ducks.push(new DuckBrain(i, this.group, this.lake, this.feathers, this.duckAudio));
+          this.ducks.push(new DuckBrain(i, this.group, this.lake, this.feathers, this.duckAudio, this));
         }
         this.flocks = [];
         for (let i = 0; i < 4; i++) this.flocks.push(new DuckFlock(i));
 
+        this.corpses = [];
         this.ammo = AMMO_CAPACITY;
         this.bagCount = 0;
+        this.maleKills = 0;
+        this.femaleKills = 0;
         this.missedCount = 0;
         this.combo = 1;
         this.longestShot = 0;
         this.roundTime = 0;
         this.spookFactor = 1.0;
         this.roundEnded = false;
+        this.bestRecord = this._loadRecord();
+        this._edgeVec = new THREE.Vector3();
+      }
+
+      _loadRecord() {
+        try {
+          const val = parseInt(localStorage.getItem(STORAGE_KEY_DUCK_RECORD) || '0', 10);
+          return Number.isFinite(val) ? val : 0;
+        } catch { return 0; }
+      }
+
+      _saveRecord() {
+        try { localStorage.setItem(STORAGE_KEY_DUCK_RECORD, String(this.bestRecord)); } catch {}
+      }
+
+      recordKill(duck) {
+        this.bagCount++;
+        if (duck.isMale) this.maleKills++;
+        else this.femaleKills++;
+        if (this.bagCount > this.bestRecord) {
+          this.bestRecord = this.bagCount;
+          this._saveRecord();
+        }
+      }
+
+      registerCorpse(duck) {
+        if (!this.corpses.includes(duck)) this.corpses.push(duck);
+        while (this.corpses.length > DUCK_CORPSE_MAX) {
+          const oldest = this.corpses.shift();
+          if (oldest && oldest.state === 'CORPSE') {
+            oldest.active = false;
+            oldest.model.root.visible = false;
+          }
+        }
       }
 
       enter() {
         this.group.visible = true;
         this.ammo = AMMO_CAPACITY;
         this.bagCount = 0;
+        this.maleKills = 0;
+        this.femaleKills = 0;
         this.missedCount = 0;
         this.combo = 1;
         this.longestShot = 0;
         this.roundTime = 0;
         this.spookFactor = 1.0;
         this.roundEnded = false;
+        this.corpses.length = 0;
         this.ducks.forEach((d) => { d.active = false; d.model.root.visible = false; });
         this.spawnFlocks();
       }
@@ -4397,7 +4827,7 @@
         const container = document.getElementById('duck-edge-indicators');
         if (!this.group.visible) { container.innerHTML = ''; return; }
         let html = '';
-        const v = new THREE.Vector3();
+        const v = this._edgeVec;
         for (const fl of this.flocks) {
           v.copy(fl.leaderPos).project(camera);
           if (v.z > 1 || Math.abs(v.x) > 0.92 || Math.abs(v.y) > 0.92) {
@@ -4474,8 +4904,18 @@
         this.dopeHudVisible = false;
         this.prevModeBeforeMenu = MouseMode.LOCKED;
         this.mouseMode = new MouseMode(this.canvas, (mode, reason) => this.onMouseModeChanged(mode, reason));
+        this.quickElvTenths = 0;
+        this.quickWndTenths = 0;
         this.quickElvMil = 0;
         this.quickWndMil = 0;
+        this._hudCache = {};
+        this._skipNextMouseMove = false;
+        this._saveQuickAimTimer = null;
+        this._paperRedrawTimer = null;
+        this._dopeDebounceTimer = null;
+        this._tmpVec = new THREE.Vector3();
+        this._tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+        this._tmpQuat = new THREE.Quaternion();
         this.barrel = new BarrelState(this.calibration, this.solver, this.scopeCal);
         this.score = 0;
         this.hits = 0;
@@ -4506,6 +4946,9 @@
         this.syncCalibrationUI();
         this.updateDopeAndUI();
         this.updatePOI();
+        // Sincroniza estado inicial do POI sem animação pendente
+        this.scope.poiAnimXMil = this.scope.poiTargetXMil;
+        this.scope.poiAnimYMil = this.scope.poiTargetYMil;
         this.updateHUD();
         this.runValidationSuite(false);
 
@@ -4593,7 +5036,23 @@
           this.eyePos.set(0, TerrainHelper.getHeight(0, 0) + 1.45, 0);
           this.scene.background.setHex(0x8bb4d9);
           this.scene.fog = new THREE.FogExp2(0x9ab8d4, 0.00042);
+          if (this.targets) this.targets.forEach((t) => t.update(0, this.wind.currentVec));
+          if (this.destructibles) this.destructibles.forEach((d) => d.update(0, this.wind.currentVec));
         }
+        if (this.tracePool) this.tracePool.resetAll();
+        this.latestFlightSlot = null;
+        this.followHoldTimer = 0;
+        this.impactCamTimer = 0;
+        this.ballisticsAccumulator = 0;
+        this.worldAccumulator = 0;
+        this.keysDown.clear();
+        this.scope.holdBreath = false;
+        this.scope.recoilPitch = 0;
+        this.scope.recoilYaw = 0;
+        this.scope.boltCycled = true;
+        this.scope.boltTimer = 0;
+        this.scope.mode = 'scope';
+        this.scope.transition = 1.0;
         this.camera.position.copy(this.eyePos);
         this.aimYaw = 0;
         this.aimPitch = this.currentMode === 'ducks' ? 0.04 : -0.018;
@@ -4862,10 +5321,16 @@
         document.addEventListener('contextmenu', (e) => e.preventDefault());
         document.addEventListener('mousemove', (e) => {
           if (this.isPaused || !this.mouseMode.isLocked() || this.impactCamTimer > 0) return;
+          if (this._skipNextMouseMove) {
+            this._skipNextMouseMove = false;
+            return;
+          }
+          const mx = THREE.MathUtils.clamp(e.movementX || 0, -80, 80);
+          const my = THREE.MathUtils.clamp(e.movementY || 0, -80, 80);
           const zoomFactor = this.scope.mode === 'open' ? 1.0 : (this.scope.mode === 'binoculars' ? this.binocs.zoom : this.scope.zoom);
           const sens = 0.0016 / zoomFactor;
-          this.aimYaw -= e.movementX * sens;
-          this.aimPitch -= e.movementY * sens;
+          this.aimYaw -= mx * sens;
+          this.aimPitch -= my * sens;
           this.aimYaw = THREE.MathUtils.clamp(this.aimYaw, -1.2, 1.2);
           this.aimPitch = THREE.MathUtils.clamp(this.aimPitch, -0.45, 0.35);
         });
@@ -5017,10 +5482,13 @@
       }
 
       onMouseModeChanged(mode, reason) {
-        // Reseta teclas presas e respiração para evitar movimento/tiro fantasma
+        // Reseta teclas presas, respiração e descarta 1º mousemove pós-lock
         this.keysDown.clear();
         this.scope.holdBreath = false;
         document.getElementById('breath-vignette').classList.remove('active');
+        if (mode === MouseMode.LOCKED) {
+          this._skipNextMouseMove = true;
+        }
 
         if (mode === MouseMode.FREE && reason === 'external') {
           // Esc do navegador ou troca de aba quando estava travado
@@ -5037,31 +5505,45 @@
           const raw = localStorage.getItem('zeroed_quick_aim_v1');
           if (raw) {
             const d = JSON.parse(raw);
-            this.quickElvMil = Number.isFinite(d.elv) ? d.elv : 0;
-            this.quickWndMil = Number.isFinite(d.wnd) ? d.wnd : 0;
+            this.quickElvTenths = Number.isFinite(d.elv) ? Math.round(THREE.MathUtils.clamp(d.elv, -50, 50) * 10) : 0;
+            this.quickWndTenths = Number.isFinite(d.wnd) ? Math.round(THREE.MathUtils.clamp(d.wnd, -50, 50) * 10) : 0;
           }
         } catch {}
         this.syncQuickAimUI();
       }
 
       saveQuickAim() {
-        try {
-          localStorage.setItem('zeroed_quick_aim_v1', JSON.stringify({ elv: this.quickElvMil, wnd: this.quickWndMil }));
-        } catch {}
+        clearTimeout(this._saveQuickAimTimer);
+        this._saveQuickAimTimer = setTimeout(() => {
+          try {
+            localStorage.setItem('zeroed_quick_aim_v1', JSON.stringify({ elv: this.quickElvMil, wnd: this.quickWndMil }));
+          } catch {}
+        }, 300);
       }
 
       syncQuickAimUI() {
+        this.quickElvMil = this.quickElvTenths / 10;
+        this.quickWndMil = this.quickWndTenths / 10;
         this.barrel.quickElvMil = this.quickElvMil;
         this.barrel.quickWndMil = this.quickWndMil;
         const elvIn = document.getElementById('qa-elv');
         const wndIn = document.getElementById('qa-wnd');
-        if (document.activeElement !== elvIn) elvIn.value = this.quickElvMil.toFixed(1);
-        if (document.activeElement !== wndIn) wndIn.value = this.quickWndMil.toFixed(1);
+        const elvStr = this.quickElvMil.toFixed(1);
+        const wndStr = this.quickWndMil.toFixed(1);
+        if (document.activeElement !== elvIn && elvIn.value !== elvStr) elvIn.value = elvStr;
+        if (document.activeElement !== wndIn && wndIn.value !== wndStr) wndIn.value = wndStr;
       }
 
       updatePOI(deltaLabel = null) {
         const refDist = this.binocs.markedDistance || this.currentRange || this.calibration.params.zeroDistanceM;
         const pred = this.solver.predictPOI(refDist, this.barrel);
+
+        // Se a distância de referência mudou bruscamente (troca de alvo), não animar a partir do alvo antigo
+        if (this._prevPoiRefDist !== undefined && Math.abs(refDist - this._prevPoiRefDist) > 25 && !deltaLabel && this.scope.poiLabelTimer <= 0) {
+          this.scope.poiAnimXMil = pred.xMil;
+          this.scope.poiAnimYMil = pred.yMil;
+        }
+        this._prevPoiRefDist = refDist;
 
         this.scope.poiTargetXMil = pred.xMil;
         this.scope.poiTargetYMil = pred.yMil;
@@ -5069,33 +5551,39 @@
 
         const elvCm = this.quickElvMil * 0.1 * refDist;
         const wndCm = this.quickWndMil * 0.1 * refDist;
-        const poiStr = `ELV ${this.quickElvMil >= 0 ? '+' : ''}${this.quickElvMil.toFixed(1)} | VENTO ${this.quickWndMil >= 0 ? '+' : ''}${this.quickWndMil.toFixed(1)} = ${elvCm >= 0 ? '+' : ''}${elvCm.toFixed(1)} / ${wndCm >= 0 ? '+' : ''}${wndCm.toFixed(1)} cm a ${refDist.toFixed(0)} m`;
 
         if (deltaLabel) {
+          const poiStr = `ELV ${this.quickElvMil >= 0 ? '+' : ''}${this.quickElvMil.toFixed(1)} | VENTO ${this.quickWndMil >= 0 ? '+' : ''}${this.quickWndMil.toFixed(1)} = ${elvCm >= 0 ? '+' : ''}${elvCm.toFixed(1)} / ${wndCm >= 0 ? '+' : ''}${wndCm.toFixed(1)} cm a ${refDist.toFixed(0)} m`;
           this.scope.poiPulseTimer = 0.25;
           this.scope.poiLabelTimer = POI_LABEL_TIME;
           this.scope.poiLabelText = `${deltaLabel} | ${poiStr}`;
         }
 
         const infoEl = document.getElementById('qa-cm-info');
-        if (infoEl) {
-          infoEl.textContent = `= ${elvCm >= 0 ? '+' : ''}${elvCm.toFixed(1)} / ${wndCm >= 0 ? '+' : ''}${wndCm.toFixed(1)} cm a ${refDist.toFixed(0)} m`;
+        const infoTxt = `= ${elvCm >= 0 ? '+' : ''}${elvCm.toFixed(1)} / ${wndCm >= 0 ? '+' : ''}${wndCm.toFixed(1)} cm a ${refDist.toFixed(0)} m`;
+        if (infoEl && this._hudCache.qaInfo !== infoTxt) {
+          this._hudCache.qaInfo = infoTxt;
+          infoEl.textContent = infoTxt;
         }
 
-        // Fantasma tracejado no alvo de papel a 100 m
-        if (this.paperTargets[0]) {
-          const p100 = this.solver.predictPOI(100.0, this.barrel);
-          this.paperTargets[0].ghostOffset = { dx: p100.xM, dy: p100.yM };
-          this.paperTargets[0].redraw();
+        // Fantasma tracejado no alvo de papel a 100 m (somente quando há alteração de calibração/zero)
+        if (deltaLabel && this.paperTargets[0]) {
+          clearTimeout(this._paperRedrawTimer);
+          this._paperRedrawTimer = setTimeout(() => {
+            const p100 = this.solver.predictPOI(100.0, this.barrel);
+            this.paperTargets[0].ghostOffset = { dx: p100.xM, dy: p100.yM };
+            this.paperTargets[0].redraw();
+          }, 120);
         }
       }
 
       stepQuickAim(axis, deltaMil) {
         const refDist = this.binocs.markedDistance || this.currentRange || this.calibration.params.zeroDistanceM;
+        const deltaTenths = Math.round(deltaMil * 10);
         if (axis === 'elv') {
-          this.quickElvMil = Math.round(THREE.MathUtils.clamp(this.quickElvMil + deltaMil, -50, 50) * 10) / 10;
+          this.quickElvTenths = THREE.MathUtils.clamp(this.quickElvTenths + deltaTenths, -500, 500);
         } else {
-          this.quickWndMil = Math.round(THREE.MathUtils.clamp(this.quickWndMil + deltaMil, -50, 50) * 10) / 10;
+          this.quickWndTenths = THREE.MathUtils.clamp(this.quickWndTenths + deltaTenths, -500, 500);
         }
         this.syncQuickAimUI();
         this.saveQuickAim();
@@ -5128,6 +5616,9 @@
           btn.addEventListener('pointerdown', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (document.activeElement && document.activeElement.tagName === 'INPUT') {
+              document.activeElement.blur();
+            }
             if (this.mouseMode.isLocked()) {
               this.showFeedback('Pressione [V] para liberar o mouse ou use as Setas ↑↓←→', '#f59e0b');
               return;
@@ -5155,7 +5646,7 @@
         const wndIn = document.getElementById('qa-wnd');
         elvIn.addEventListener('change', () => {
           const v = parseFloat(elvIn.value);
-          this.quickElvMil = Number.isFinite(v) ? Math.round(THREE.MathUtils.clamp(v, -50, 50) * 10) / 10 : 0;
+          this.quickElvTenths = Number.isFinite(v) ? Math.round(THREE.MathUtils.clamp(v, -50, 50) * 10) : 0;
           this.syncQuickAimUI();
           this.saveQuickAim();
           this.audio.playTurretClick();
@@ -5163,7 +5654,7 @@
         });
         wndIn.addEventListener('change', () => {
           const v = parseFloat(wndIn.value);
-          this.quickWndMil = Number.isFinite(v) ? Math.round(THREE.MathUtils.clamp(v, -50, 50) * 10) / 10 : 0;
+          this.quickWndTenths = Number.isFinite(v) ? Math.round(THREE.MathUtils.clamp(v, -50, 50) * 10) : 0;
           this.syncQuickAimUI();
           this.saveQuickAim();
           this.audio.playTurretClick();
@@ -5180,8 +5671,8 @@
 
         document.getElementById('qa-zero').addEventListener('click', (e) => {
           e.stopPropagation();
-          this.quickElvMil = 0;
-          this.quickWndMil = 0;
+          this.quickElvTenths = 0;
+          this.quickWndTenths = 0;
           this.syncQuickAimUI();
           this.saveQuickAim();
           this.audio.playTurretClick();
@@ -5464,6 +5955,7 @@
         }
 
         const initVel = muzzle.direction.clone().multiplyScalar(this.calibration.params.muzzleVelocity);
+        this.followHoldTimer = 0;
         this.latestFlightSlot = this.tracePool.acquire(muzzle.position, initVel, this.solver.speedOfSound);
         this.latestFlightSlot.shotEyePos = this.eyePos.clone();
         this.latestFlightSlot.shotOpticDir = muzzle.opticDirection.clone();
@@ -5471,6 +5963,56 @@
         this.scope.triggerRecoil();
         if (FLAGS.autoBolt) {
           setTimeout(() => { if (this.scope.startBoltCycle()) this.audio.playBoltCycle(); }, 260);
+        }
+      }
+
+      _awardDuckKill(duck, worldPos, dist, pts, fromWounded) {
+        this.score += pts;
+        this.duckMode.combo = Math.min(5, this.duckMode.combo + 1);
+        this.duckMode.recordKill(duck);
+        if (dist > this.duckMode.longestShot) this.duckMode.longestShot = dist;
+
+        const bagEl = document.getElementById('hud-duck-bag');
+        if (bagEl) {
+          bagEl.classList.remove('bag-pulse');
+          void bagEl.offsetWidth;
+          bagEl.classList.add('bag-pulse');
+        }
+
+        // Texto flutuante "+pts" projetado na tela
+        const container = document.getElementById('duck-floating-pts');
+        if (container && worldPos) {
+          const proj = (this._tmpProj || (this._tmpProj = new THREE.Vector3())).copy(worldPos).project(this.camera);
+          if (proj.z <= 1) {
+            const sx = THREE.MathUtils.clamp((proj.x * 0.5 + 0.5) * window.innerWidth, 40, window.innerWidth - 40);
+            const sy = THREE.MathUtils.clamp((-proj.y * 0.5 + 0.5) * window.innerHeight, 40, window.innerHeight - 40);
+            const pop = document.createElement('div');
+            pop.className = 'duck-float-pop';
+            pop.textContent = fromWounded ? `+${pts} (ABATIDO)` : `+${pts}`;
+            pop.style.left = `${sx.toFixed(0)}px`;
+            pop.style.top = `${sy.toFixed(0)}px`;
+            container.appendChild(pop);
+            requestAnimationFrame(() => {
+              pop.style.transform = 'translate(-50%, -110%)';
+              pop.style.opacity = '0';
+            });
+            setTimeout(() => { if (pop.parentNode) pop.parentNode.removeChild(pop); }, 1150);
+          }
+        }
+
+        if (this.duckMode.bagCount >= BAG_LIMIT && !this.duckMode.roundEnded) {
+          this.duckMode.roundEnded = true;
+          const acc = this.shots > 0 ? Math.round((this.hits / this.shots) * 100) : 0;
+          document.getElementById('round-summary-body').innerHTML =
+            `Abatidos: <strong>${this.duckMode.bagCount} / ${BAG_LIMIT}</strong> (${this.duckMode.maleKills}M / ${this.duckMode.femaleKills}F)<br>` +
+            `Recorde pessoal: <strong>${this.duckMode.bestRecord}</strong><br>` +
+            `Precisão: <strong>${acc}%</strong> (${this.hits}/${this.shots})<br>` +
+            `Maior distância: <strong>${this.duckMode.longestShot.toFixed(0)} m</strong><br>` +
+            `Tempo: <strong>${this.duckMode.roundTime.toFixed(1)} s</strong><br>` +
+            `Pontuação final: <strong>${this.score}</strong>`;
+          this.isPaused = true;
+          this.mouseMode.setMode(MouseMode.FREE, 'menu');
+          document.getElementById('round-summary-overlay').classList.remove('hidden');
         }
       }
 
@@ -5540,11 +6082,11 @@
               this.tracePool.recordSample(p, p.pos, p.vel.length(), this.solver.speedOfSound);
             }
 
-            const prevVec = new THREE.Vector3(prevX, prevY, prevZ);
+            const prevVec = (this._prevVec || (this._prevVec = new THREE.Vector3())).set(prevX, prevY, prevZ);
 
             if (this.currentMode === 'ducks') {
               for (const d of this.duckMode.ducks) {
-                if (!d.active || d.state === 'FALLING' || d.state === 'FLOATING') continue;
+                if (!d.active || d.state === 'CORPSE' || (d.state === 'FALLING' && !d.wounded)) continue;
                 const hit = d.model.intersectSegment(prevVec, p.pos);
                 if (hit) {
                   p.pos.copy(hit.point);
@@ -5556,33 +6098,24 @@
                   this.lastTof = p.flightTime;
                   this.lastImpactVel = p.vel.length();
                   this.hits++;
-                  const res = d.onHit(p.vel, this.solver.speedOfSound);
+                  const res = d.onHit(hit.part, p.vel, this.solver.speedOfSound, this.calibration.getMassKg());
 
                   const spMult = d.species === 'teal' ? 1.3 : (d.species === 'mallard_m' ? 1.15 : 1.0);
                   const partMult = hit.part === 'head' ? 2.5 : (hit.part === 'neck' ? 1.5 : 1.0);
                   const flyMult = (d.state === 'SWIMMING' || d.state === 'FORAGING') ? 1.0 : 1.6;
                   const pts = Math.round(100 * spMult * partMult * flyMult * (1 + dist / 150) * this.duckMode.combo);
-                  this.score += pts;
-                  this.duckMode.combo = Math.min(5, this.duckMode.combo + 1);
-                  this.duckMode.bagCount++;
-                  if (dist > this.duckMode.longestShot) this.duckMode.longestShot = dist;
 
-                  this.recordImpactVsReticle(p, hit.point, `${hit.part.toUpperCase()}! ${dist.toFixed(0)} m (+${pts})`, '#4ade80');
-                  if (this.followCamEnabled && p === this.latestFlightSlot) this.followHoldTimer = 0.7;
-
-                  if (this.duckMode.bagCount >= BAG_LIMIT) {
-                    this.duckMode.roundEnded = true;
-                    const acc = this.shots > 0 ? Math.round((this.hits / this.shots) * 100) : 0;
-                    document.getElementById('round-summary-body').innerHTML =
-                      `Abatidos: <strong>${this.duckMode.bagCount} / ${BAG_LIMIT}</strong><br>` +
-                      `Precisão: <strong>${acc}%</strong> (${this.hits}/${this.shots})<br>` +
-                      `Maior distância: <strong>${this.duckMode.longestShot.toFixed(0)} m</strong><br>` +
-                      `Tempo: <strong>${this.duckMode.roundTime.toFixed(1)} s</strong><br>` +
-                      `Pontuação final: <strong>${this.score}</strong>`;
-                    this.isPaused = true;
-                    this.mouseMode.setMode(MouseMode.FREE, 'menu');
-                    document.getElementById('round-summary-overlay').classList.remove('hidden');
+                  if (res === 'wounded') {
+                    d.onDuckDied = (deadDuck) => {
+                      this._awardDuckKill(deadDuck, deadDuck.pos, dist, Math.round(pts * 0.85), true);
+                    };
+                    this.recordImpactVsReticle(p, hit.point, `ASA FERIDA! ${dist.toFixed(0)} m`, '#f59e0b');
+                  } else {
+                    d.onDuckDied = null;
+                    this._awardDuckKill(d, hit.point, dist, pts, false);
+                    this.recordImpactVsReticle(p, hit.point, `${hit.part.toUpperCase()}! ${dist.toFixed(0)} m (+${pts})`, '#4ade80');
                   }
+                  if (this.followCamEnabled && p === this.latestFlightSlot) this.followHoldTimer = 0.7;
                   break;
                 }
               }
@@ -5758,9 +6291,9 @@
       }
 
       updateRangefinder() {
-        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        const dir = (this._rfDir || (this._rfDir = new THREE.Vector3())).set(0, 0, -1).applyQuaternion(this.camera.quaternion);
         const p0 = this.eyePos;
-        const p1 = p0.clone().addScaledVector(dir, 2050);
+        const p1 = (this._rfP1 || (this._rfP1 = new THREE.Vector3())).copy(p0).addScaledVector(dir, 2050);
 
         let bestDist = null;
         let targetSpeed = null;
@@ -5823,35 +6356,44 @@
         this.currentTargetSpeed = targetSpeed;
       }
 
+      _setText(id, val) {
+        if (this._hudCache[id] === val) return;
+        this._hudCache[id] = val;
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+      }
+
       updateHUD() {
-        document.getElementById('hud-range').textContent = this.currentRange ? `${this.currentRange.toFixed(0)} m` : '--- m';
-        document.getElementById('hud-marked').textContent = this.binocs.markedDistance ? `${this.binocs.markedDistance.toFixed(0)} m` : '--- m';
+        this._setText('hud-range', this.currentRange ? `${this.currentRange.toFixed(0)} m` : '--- m');
+        this._setText('hud-marked', this.binocs.markedDistance ? `${this.binocs.markedDistance.toFixed(0)} m` : '--- m');
 
         const velRow = document.getElementById('hud-target-vel-row');
         if (this.scope.mode === 'binoculars' && this.currentTargetSpeed !== null) {
           velRow.style.display = 'flex';
-          document.getElementById('hud-target-vel').textContent = `${this.currentTargetSpeed.toFixed(1)} m/s`;
+          this._setText('hud-target-vel', `${this.currentTargetSpeed.toFixed(1)} m/s`);
         } else {
           velRow.style.display = 'none';
         }
 
         const wSpeed = Math.hypot(this.wind.currentVec.x, this.wind.currentVec.z);
         const wAngleDeg = THREE.MathUtils.radToDeg(Math.atan2(this.wind.currentVec.x, -this.wind.currentVec.z));
-        document.getElementById('hud-wind').textContent = `${wSpeed.toFixed(1)} m/s`;
+        this._setText('hud-wind', `${wSpeed.toFixed(1)} m/s`);
         document.getElementById('wind-arrow').style.transform = `rotate(${wAngleDeg.toFixed(0)}deg)`;
-        document.getElementById('hud-atmo').textContent = `${this.calibration.params.tempC.toFixed(0)}°C | ${this.solver.speedOfSound.toFixed(0)} m/s`;
+        this._setText('hud-atmo', `${this.calibration.params.tempC.toFixed(0)}°C | ${this.solver.speedOfSound.toFixed(0)} m/s`);
 
-        document.getElementById('hud-score').textContent = this.score;
-        document.getElementById('hud-hits').textContent = `${this.hits} / ${this.shots}`;
-        document.getElementById('hud-tof').textContent = this.lastTof !== null ? `${this.lastTof.toFixed(2)} s` : '--- s';
-        document.getElementById('hud-zero').textContent = `${this.calibration.params.zeroDistanceM} m`;
+        this._setText('hud-score', String(this.score));
+        this._setText('hud-hits', `${this.hits} / ${this.shots}`);
+        this._setText('hud-tof', this.lastTof !== null ? `${this.lastTof.toFixed(2)} s` : '--- s');
+        this._setText('hud-zero', `${this.calibration.params.zeroDistanceM} m`);
 
         if (this.currentMode === 'ducks') {
-          document.getElementById('hud-duck-bag').textContent = `${this.duckMode.bagCount} / ${BAG_LIMIT}`;
-          document.getElementById('hud-duck-combo').textContent = `${this.duckMode.missedCount} | x${this.duckMode.combo}`;
+          this._setText('hud-duck-bag', `${this.duckMode.bagCount} / ${BAG_LIMIT} (${this.duckMode.maleKills}M/${this.duckMode.femaleKills}F)`);
+          this._setText('hud-duck-combo', `${this.duckMode.missedCount} | x${this.duckMode.combo}`);
           const ammoEl = document.getElementById('hud-ammo');
-          ammoEl.textContent = this.duckMode.ammo > 0 ? `MUN: ${this.duckMode.ammo}/${AMMO_CAPACITY}` : '[R] RECARREGAR';
-          ammoEl.className = this.duckMode.ammo > 0 ? 'pill mode duck-only' : 'pill bolt duck-only';
+          const ammoTxt = this.duckMode.ammo > 0 ? `MUN: ${this.duckMode.ammo}/${AMMO_CAPACITY}` : '[R] RECARREGAR';
+          if (ammoEl.textContent !== ammoTxt) ammoEl.textContent = ammoTxt;
+          const ammoCls = this.duckMode.ammo > 0 ? 'pill mode duck-only' : 'pill bolt duck-only';
+          if (ammoEl.className !== ammoCls) ammoEl.className = ammoCls;
         }
 
         const u = this.scopeCal.unit;
@@ -5888,7 +6430,14 @@
         document.getElementById('hud-no-wind').style.display = FLAGS.windEnabled ? 'none' : 'inline-block';
         document.getElementById('hud-perm-focus').style.display = FLAGS.permanentFocus ? 'inline-block' : 'none';
 
+        const isBino = this.scope.mode === 'binoculars';
+        const qaPanel = document.getElementById('quick-aim-panel');
+        if (qaPanel) qaPanel.style.display = isBino ? 'none' : '';
+        const torretasBox = document.getElementById('hud-torretas-box');
+        if (torretasBox) torretasBox.style.display = isBino ? 'none' : '';
+
         const boltEl = document.getElementById('hud-bolt');
+        boltEl.style.display = isBino ? 'none' : '';
         if (this.scope.boltCycled) { boltEl.textContent = 'PRONTO'; boltEl.className = 'pill ready'; }
         else if (this.scope.boltTimer > 0) { boltEl.textContent = 'CICLANDO...'; boltEl.className = 'pill bolt'; }
         else { boltEl.textContent = '[R] FERROLHO'; boltEl.className = 'pill bolt'; }
@@ -5951,8 +6500,10 @@
 
           if (followActive) {
             if (flt && flt.inFlight) {
-              const vDir = flt.vel.clone().normalize();
-              this.followLastPos.copy(flt.pos).addScaledVector(vDir, -4.5).add(new THREE.Vector3(0.95, 0.7, 0));
+              const vDir = (this._tmpFollowDir || (this._tmpFollowDir = new THREE.Vector3())).copy(flt.vel).normalize();
+              this.followLastPos.copy(flt.pos).addScaledVector(vDir, -4.5);
+              this.followLastPos.x += 0.95;
+              this.followLastPos.y = Math.max(this.followLastPos.y + 0.7, TerrainHelper.getHeight(this.followLastPos.x, this.followLastPos.z) + 0.45);
               this.followLastLook.copy(flt.pos).addScaledVector(vDir, 3.0);
             } else {
               this.followHoldTimer = Math.max(0, this.followHoldTimer - rawDt);
@@ -5982,6 +6533,8 @@
             const pitch = this.aimPitch + this.scope.swayY + this.scope.recoilPitch + shakeP;
             const yaw = this.aimYaw + this.scope.swayX + this.scope.recoilYaw + shakeY;
             this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
+            const targetNear = this.scope.mode === 'binoculars' ? 1.2 : (this.scope.mode === 'scope' && this.scope.transition > 0.5 ? 0.6 : 0.25);
+            if (Math.abs(this.camera.near - targetNear) > 0.01) this.camera.near = targetNear;
             this.camera.fov = this.scope.getFovDeg(this.binocs.zoom);
             this.camera.updateProjectionMatrix();
             badge.style.display = 'none';
@@ -5990,10 +6543,14 @@
 
           this.audio.updateListener(this.camera);
 
+          // Ordem fixa por frame: câmera -> rangefinder -> POI -> HUD -> render -> overlay
+          this.updateRangefinder();
+          this.updatePOI();
+          this.scope.stepPoiAnim(rawDt);
+
           this.lrfTimer += rawDt;
           if (this.lrfTimer >= 0.1) {
             this.lrfTimer = 0;
-            this.updateRangefinder();
             if (this.dopeHudVisible) this.updateDopeAndUI();
           }
           this.updateHUD();
@@ -6011,6 +6568,54 @@
           } else {
             this.scope.drawScopeReticle(this.currentRange, this.quickElvMil, this.quickWndMil);
           }
+        }
+
+        if (DEBUG && !this.isPaused) {
+          const curState = {
+            quat: this.camera.quaternion.clone(),
+            aimYaw: this.aimYaw,
+            aimPitch: this.aimPitch,
+            fov: this.camera.fov,
+            zoom: this.scope.zoom,
+            swayX: this.scope.swayX,
+            swayY: this.scope.swayY,
+            recoilP: this.scope.recoilPitch,
+            recoilY: this.scope.recoilYaw,
+            poiX: this.scope.poiAnimXMil,
+            poiY: this.scope.poiAnimYMil,
+            cw: this.reticleCanvas.width,
+            ch: this.reticleCanvas.height,
+            rcx: this.scope.lastRcx || 0,
+            rcy: this.scope.lastRcy || 0,
+          };
+          if (this._prevDiag) {
+            const p = this._prevDiag;
+            const qAng = curState.quat.angleTo(p.quat);
+            const dRcx = curState.rcx - p.rcx;
+            const dRcy = curState.rcy - p.rcy;
+            const frameMs = rawDt * 1000;
+            this._frameTimes = this._frameTimes || [];
+            this._frameTimes.push(frameMs);
+            if (this._frameTimes.length > 240) this._frameTimes.shift();
+
+            if (qAng > 1e-5 || Math.abs(dRcx) > 0.01 || Math.abs(dRcy) > 0.01 || Math.abs(curState.fov - p.fov) > 1e-4 || frameMs > 18) {
+              console.log('[DISCONT]', {
+                qAngDeg: Number(THREE.MathUtils.radToDeg(qAng).toFixed(6)),
+                dAimY: Number((curState.aimYaw - p.aimYaw).toFixed(6)),
+                dAimP: Number((curState.aimPitch - p.aimPitch).toFixed(6)),
+                dFov: Number((curState.fov - p.fov).toFixed(5)),
+                dRcx: Number(dRcx.toFixed(3)),
+                dRcy: Number(dRcy.toFixed(3)),
+                dSwayX: Number((curState.swayX - p.swayX).toFixed(6)),
+                dSwayY: Number((curState.swayY - p.swayY).toFixed(6)),
+                dPoiX: Number((curState.poiX - p.poiX).toFixed(3)),
+                dPoiY: Number((curState.poiY - p.poiY).toFixed(3)),
+                cw: curState.cw, ch: curState.ch,
+                frameMs: Number(frameMs.toFixed(2))
+              });
+            }
+          }
+          this._prevDiag = curState;
         }
       }
     }
